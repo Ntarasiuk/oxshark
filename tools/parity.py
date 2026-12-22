@@ -5,22 +5,28 @@ usage: tools/parity.py FOLDER [native|both] [PROTOCOL]
 
 With PROTOCOL, lists the most common Info differences for it instead of the totals.
 """
-import collections, concurrent.futures, glob, os, re, subprocess, sys
+import collections, concurrent.futures, glob, hashlib, os, pickle, re, sys
+import guard
 
 BIN = os.environ.get("OXSHARK", "target/release/oxshark")
 LIMIT = int(os.environ.get("LIMIT", 15))
+CACHE = os.environ.get("CACHE")  # Folder for tshark's answers, which do not change between runs.
 FIELDS = ["-T", "fields", "-e", "frame.number", "-e", "_ws.col.protocol", "-e", "_ws.col.info"]
-
+os.environ.setdefault("OXSHARK_HELPER_SECS", str(LIMIT - 3))
 def rows(cmd):
     # Some test captures send tshark into an endless loop; those are left out.
-    try:
-        out = subprocess.run(cmd, capture_output=True, timeout=LIMIT).stdout
-    except subprocess.TimeoutExpired:
-        return None
-    return [l.split("\t", 2) for l in out.decode("utf8", "replace").split("\n") if l.count("\t") >= 2]
+    r = guard.run(cmd, LIMIT)
+    return r and [l.split("\t", 2) for l in r[0].decode("utf8", "replace").split("\n") if l.count("\t") >= 2]
+
+def tshark(f):
+    at = CACHE and os.path.join(CACHE, hashlib.sha1(f.encode()).hexdigest())
+    if at and os.path.exists(at): return pickle.load(open(at, "rb"))
+    r = rows(["tshark", "-2", "-n", "-r", f, *FIELDS])
+    if at: pickle.dump(r, open(at, "wb"))
+    return r
 
 def one(f):
-    want = rows(["tshark", "-2", "-n", "-r", f, *FIELDS])
+    want = tshark(f)
     return f, want, want and rows([BIN, "--engine", ENGINE, "-n", "-r", f, *FIELDS])
 
 folder, ENGINE = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "native"
@@ -28,7 +34,7 @@ only = sys.argv[3] if len(sys.argv) > 3 else None
 files = [f for f in sorted(glob.glob(folder + "/*")) if not f.endswith((".key", ".keys", ".md"))]
 total, proto, both, skipped, failed = 0, 0, 0, [], []
 wrong, info, seen = collections.Counter(), collections.Counter(), {}
-with concurrent.futures.ThreadPoolExecutor(os.cpu_count() // 2) as pool:
+with concurrent.futures.ThreadPoolExecutor(3) as pool:
     for f, want, got in pool.map(one, files):
         name = os.path.basename(f)
         if want is None: skipped.append(name); continue

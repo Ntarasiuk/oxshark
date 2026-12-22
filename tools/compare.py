@@ -6,7 +6,8 @@ usage: tools/compare.py PROTO[,PROTO...] CAPTURE... [-v] [-d RULE] [-o PREF]
 
 PROTO is a field-name prefix such as "dns" or "tcp".
 """
-import collections, os, subprocess, sys
+import collections, os, sys
+import guard
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
@@ -14,8 +15,9 @@ OX = next((p for p in (f"{TARGET}/release/oxshark", f"{TARGET}/debug/oxshark") i
 
 
 def out(cmd):
-    r = subprocess.run(cmd, capture_output=True, timeout=300)
-    return r.stdout.decode("utf8", "replace"), r.stderr.decode("utf8", "replace"), r.returncode
+    r = guard.run(cmd, 300)
+    if r is None: sys.exit(f"stopped, out of time or memory: {' '.join(cmd)[:200]}")
+    return r[0].decode("utf8", "replace"), r[1].decode("utf8", "replace"), r[2]
 
 
 def ref_fields():

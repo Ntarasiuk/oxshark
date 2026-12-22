@@ -234,9 +234,9 @@ fn known_magic(d: &[u8]) -> bool {
 /// Any other format Wireshark's file library knows is converted through `editcap`, if installed.
 fn convert(path: &Path) -> Result<Vec<u8>> {
     let Some(editcap) = crate::compat::tool("editcap") else { bail!("unrecognized capture format (install Wireshark's editcap to open rarer formats)") };
-    let out = std::process::Command::new(editcap).args(["-F", "pcapng"]).arg(path).arg("-").output()?;
-    if !out.status.success() || out.stdout.is_empty() { bail!("unrecognized capture format: {}", String::from_utf8_lossy(&out.stderr).trim()); }
-    Ok(out.stdout)
+    let out = crate::helper::output(std::process::Command::new(editcap).args(["-F", "pcapng"]).arg(path).arg("-"), crate::helper::patience(Some(path))).context("unrecognized capture format")?;
+    if out.is_empty() { bail!("unrecognized capture format"); }
+    Ok(out)
 }
 
 pub fn link_name(l: u16) -> &'static str {

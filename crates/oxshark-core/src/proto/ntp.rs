@@ -162,7 +162,7 @@ fn ntp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
         o += l;
     }
     if nts { info_add!(cx, ", NTS"); }
-    if o < b.len() { cx.bytes(&KEYID, b, o, 4)?; if b.len() > o + 4 { cx.bytes(&MAC, b, o + 4, b.len() - o - 4)?; } }
+    if b.len() >= o + 4 { cx.bytes(&KEYID, b, o, 4)?; if b.len() > o + 4 { cx.bytes(&MAC, b, o + 4, b.len() - o - 4)?; } }
     Ok(())
 }
 

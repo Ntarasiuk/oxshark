@@ -101,6 +101,7 @@ impl App {
     }
     fn open(&mut self, ctx: &egui::Context, p: &Path) {
         let mut temp = None;
+        compat::allow(self.set.deep != DeepMode::Never);
         let r = Engine::open(ctx, p.into(), self.prefs()).or_else(|e| { if compat::tool("editcap").is_none() { return Err(e); } let t = compat::convert(p).map_err(|x| anyhow::anyhow!("{e}. Wireshark could not convert it either: {x}"))?; temp = Some(t.clone()); Engine::open(ctx, t, self.prefs()) });
         match r {
             Err(e) => self.errors.push(format!("Could not open {}: {e}", p.display())),

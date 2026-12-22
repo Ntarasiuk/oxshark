@@ -195,8 +195,11 @@ fn hand_over(a: &Args, why: &str) -> Result<()> {
     let mut skip = false;
     let mut args: Vec<_> = std::env::args_os().skip(1).filter(|x| { let s = x.to_string_lossy(); if skip { skip = false; return false; } if s == "--engine" { skip = true; return false; } !s.starts_with("--engine=") }).collect();
     if let (None, Some(f)) = (&a.read, &a.file) { args.retain(|x| x != f.as_os_str()); args.splice(0..0, ["-r".into(), f.clone().into_os_string()]); }
-    let st = std::process::Command::new(t).args(args).status()?;
-    std::process::exit(st.code().unwrap_or(1));
+    let mut c = std::process::Command::new(t);
+    c.args(args);
+    // Becoming tshark, rather than starting it, leaves nothing behind when we are killed.
+    #[cfg(unix)] return Err(std::os::unix::process::CommandExt::exec(&mut c).into());
+    #[cfg(not(unix))] std::process::exit(c.status()?.code().unwrap_or(1));
 }
 
 /// Packet-list columns that can be asked for like fields.
@@ -268,7 +271,6 @@ impl Printer {
 
 /// Has Wireshark decode the packets the native engine left partly undecoded.
 fn fill_in(s: &mut Session, ids: &[u32], path: &Path, pr: &mut Printer) -> Result<()> {
-    if path.as_os_str() == "-" { bail!("--engine both needs a file, not a pipe"); }
     let todo: Vec<u32> = s.t.scan(ids, Mode::Columns, None, false, Vec::new, |v: &mut Vec<u32>, cx| if cx.partial() { v.push(cx.pkt); }).concat();
     if todo.is_empty() { return Ok(()); }
     let mut w = compat::Sharkd::open(path, s.t.prefs.keylog.as_deref())?;
@@ -287,6 +289,7 @@ fn fill_in(s: &mut Session, ids: &[u32], path: &Path, pr: &mut Printer) -> Resul
 
 fn run() -> Result<()> {
     let mut a = Args::parse();
+    compat::allow(a.engine != Engine::Native);
     match a.cmd.take() {
         Some(Cmd::Info { files, json }) => return tools::info(&files, json),
         Some(Cmd::Edit(e)) => return tools::edit(&e),
@@ -310,7 +313,12 @@ fn run() -> Result<()> {
     if live { return tools::live(&a, prefs(&a)?, filter.unwrap(), &mut pr); }
 
     let path = a.read.clone().or(a.file.clone()).unwrap();
-    let mut s = Session::load(&path, prefs(&a)?)?;
+    let mut s = match Session::load(&path, prefs(&a)?) {
+        Ok(s) => s,
+        // Formats that cannot be converted to pcapng. A missing file stays our own error.
+        Err(e) if a.engine != Engine::Native && path.is_file() && compat::tool("tshark").is_some() => return hand_over(&a, &format!("{e:#}")),
+        Err(e) => return Err(e),
+    };
     let t = &s.t;
     let mut ids = t.all();
     match filter {
@@ -323,7 +331,10 @@ fn run() -> Result<()> {
         },
     }
     if let Some(c) = a.count { ids.truncate(c); }
-    if a.engine == Engine::Both { fill_in(&mut s, &ids, &path, &mut pr)?; }
+    if a.engine == Engine::Both {
+        if path.as_os_str() == "-" { bail!("--engine both needs a file, not a pipe"); }
+        if let Err(e) = fill_in(&mut s, &ids, &path, &mut pr) { eprintln!("oxshark: some packets are shown as decoded natively: {e:#}"); }
+    }
     let t = &s.t;
     if let Some(n) = &mut pr.names { n.learn(t, &t.all()); }
     let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());

@@ -9,6 +9,7 @@ pub mod color;
 pub mod compat;
 pub mod export;
 pub mod follow;
+pub mod helper;
 pub mod names;
 pub mod objects;
 pub mod stats;

@@ -2596,6 +2596,7 @@ dependencies = [
  "hashbrown 0.15.5",
  "hkdf",
  "hmac",
+ "libc",
  "lz4_flex",
  "maxminddb",
  "md-5",
@@ -2608,6 +2609,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "windows-sys 0.61.2",
  "zstd",
 ]
 
