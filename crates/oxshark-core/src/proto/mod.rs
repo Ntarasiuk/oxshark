@@ -22,5 +22,6 @@ pub mod wpan;
 pub mod bluetooth;
 pub mod usb;
 pub mod iot;
+pub mod scada;
 
-pub static MODULES: &[&Module] = &[&frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE, &tunnel::MODULE, &gtp::MODULE, &fhrp::MODULE, &pim::MODULE, &ospf::MODULE, &bgp::MODULE, &isis::MODULE, &rsvp::MODULE, &exported::MODULE, &l2ctl::MODULE, &ptp::MODULE, &openflow::MODULE, &wifi::MODULE, &wpan::MODULE, &bluetooth::MODULE, &usb::MODULE, &iot::MODULE];
+pub static MODULES: &[&Module] = &[&frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE, &tunnel::MODULE, &gtp::MODULE, &fhrp::MODULE, &pim::MODULE, &ospf::MODULE, &bgp::MODULE, &isis::MODULE, &rsvp::MODULE, &exported::MODULE, &l2ctl::MODULE, &ptp::MODULE, &openflow::MODULE, &wifi::MODULE, &wpan::MODULE, &bluetooth::MODULE, &usb::MODULE, &iot::MODULE, &scada::MODULE];
