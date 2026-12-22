@@ -39,7 +39,7 @@ pub fn dissect<'a>(cx: &mut Cx<'a>, b: Buf<'a>) {
         label!(cx, n, "Frame {}: Packet, {} bytes on wire ({} bits), {} bytes captured ({} bits)", i + 1, m.len, m.len as u64 * 8, m.cap, m.cap as u64 * 8);
         let record = m.iface >= crate::capture::RECORD;
         if t.side.info.format == "pcapng" && !record { cx.gen_plain(&IFACE_ID, Value::U(m.iface as u64)); }
-        if let Some(ifc) = t.side.ifaces.get(m.iface as usize) { if !ifc.name.is_empty() { cx.gen_plain(&IFACE_NAME, Value::S(&ifc.name)); } }
+        if let Some(ifc) = t.side.ifaces.get(m.iface as usize) { if !ifc.name.is_empty() { append!(cx, n, " on interface {}, id {}", ifc.name, m.iface); cx.gen_plain(&IFACE_NAME, Value::S(&ifc.name)); } }
         if !record { cx.gen_plain(&ENCAP, Value::U(wtap(link))); }
         if m.iface != crate::capture::CUSTOM {
         cx.gen_plain(&TIME, Value::T(m.ts));

@@ -99,7 +99,7 @@ impl<'a> Node<'a> {
             else if matches!(self.field.ty, Ty::Proto) || self.val.is_none() { Cow::Borrowed(self.field.label) }
             else { Cow::Owned(format!("{}: {}", self.field.label, self.val.pretty(self.field))) };
         if self.mask != 0 {
-            let bits = (self.len.clamp(1, 8) * 8) as usize;
+            let bits = if self.field.width > 0 { self.field.width as usize } else { (self.len.clamp(1, 8) * 8) as usize };
             let v = self.val.as_u64().unwrap_or(0) << self.mask.trailing_zeros();
             let mut s = String::with_capacity(bits * 5 / 4 + 3 + base.len());
             for i in (0..bits).rev() {

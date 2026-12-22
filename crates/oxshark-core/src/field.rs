@@ -27,18 +27,21 @@ pub struct Field {
     pub vals: Vals,
     pub alias: &'static [&'static str],
     pub units: &'static str,
+    /// Bits drawn for a bit field when that is less than its whole bytes.
+    pub width: u8,
 }
 
 impl std::fmt::Debug for Field { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(self.name) } }
 impl Field {
     pub const fn new(name: &'static str, label: &'static str, ty: Ty) -> Self {
-        Field { name, label, short: "", ty, disp: Disp::Dec, vals: Vals::None, alias: &[], units: "" }
+        Field { name, label, short: "", ty, disp: Disp::Dec, vals: Vals::None, alias: &[], units: "", width: 0 }
     }
     pub const fn alias(mut self, a: &'static [&'static str]) -> Self { self.alias = a; self }
     pub const fn vals(mut self, v: &'static [(u64, &'static str)]) -> Self { self.vals = Vals::Map(v); self }
     pub const fn vals_fn(mut self, f: fn(u64) -> Option<&'static str>) -> Self { self.vals = Vals::Fn(f); self }
     pub const fn flag(mut self, t: &'static str, f: &'static str) -> Self { self.vals = Vals::Flag(t, f); self }
     pub const fn units(mut self, u: &'static str) -> Self { self.units = u; self }
+    pub const fn width(mut self, w: u8) -> Self { self.width = w; self }
     pub const fn disp(mut self, d: Disp) -> Self { self.disp = d; self }
     pub fn lookup(&self, v: u64) -> Option<&'static str> {
         match self.vals {
@@ -158,7 +161,12 @@ impl<'a> Value<'a> {
             Value::Y(b) if b.is_empty() => "<MISSING>".into(),
             Value::Y(b) if b.len() > 64 => format!("{}…", hexstr(&b[..64])),
             Value::S(s) => escape(s),
-            Value::D(_) => format!("{} seconds", self.show(f)),
+            Value::D(d) => match d.unsigned_abs() {
+                0 | 1_000_000_000.. => format!("{} seconds", self.show(f)),
+                1 | 0..1_000 => format!("{d} nanosecond{}", if d.abs() == 1 { "" } else { "s" }),
+                1_000..1_000_000 => format!("{:.3} microseconds", d as f64 / 1e3),
+                _ => format!("{:.6} milliseconds", d as f64 / 1e6),
+            },
             _ if !f.units.is_empty() => format!("{} {}", self.show(f), f.units),
             _ => self.show(f).into_owned(),
         }

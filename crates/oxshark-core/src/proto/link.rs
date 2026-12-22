@@ -8,7 +8,7 @@ fields! {
     ETH_SRC = mac("eth.src", "Source").alias(&["eth.addr"]);
     ETH_TYPE = hex("eth.type", "Type", 4).vals_fn(ethertype);
     ETH_LEN = uint("eth.len", "Length");
-    ETH_LG = boolean("eth.lg", "LG bit").flag("Locally administered address", "Globally unique address (factory default)");
+    ETH_LG = boolean("eth.lg", "LG bit").flag("Locally administered address (this is NOT the factory default)", "Globally unique address (factory default)");
     ETH_IG = boolean("eth.ig", "IG bit").flag("Group address (multicast/broadcast)", "Individual address (unicast)");
     ETH_PAD = bytes("eth.padding", "Padding");
     ETH_TRAILER = bytes("eth.trailer", "Trailer");

@@ -1,6 +1,7 @@
 //! Network layer: IPv4, IPv6 and extension headers, ICMP, ICMPv6/NDP, IGMP, GRE, AH/ESP.
 use crate::dissect::{Bind::*, Table::*, *};
 use crate::field::*;
+use std::borrow::Cow;
 
 fields! {
     IP = proto("ip", "Internet Protocol Version 4", "IPv4");
@@ -11,7 +12,7 @@ fields! {
     IP_ECN = uint("ip.dsfield.ecn", "Explicit Congestion Notification").vals(&ECN);
     IP_LEN = uint("ip.len", "Total Length");
     IP_ID = Field::new("ip.id", "Identification", Ty::Uint).disp(Disp::HexDec(4));
-    IP_FLAGS = hex("ip.flags", "Flags", 2);
+    IP_FLAGS = hex("ip.flags", "Flags", 1);
     IP_RB = boolean("ip.flags.rb", "Reserved bit");
     IP_DF = boolean("ip.flags.df", "Don't fragment");
     IP_MF = boolean("ip.flags.mf", "More fragments");
@@ -145,6 +146,14 @@ pub static MODULE: Module = Module { fields: FIELDS, dissectors: &[
 pub fn ipproto(v: u64) -> Option<&'static str> {
     Some(match v { 0 => "IPv6 Hop-by-Hop Option", 1 => "ICMP", 2 => "IGMP", 4 => "IPIP", 6 => "TCP", 8 => "EGP", 17 => "UDP", 33 => "DCCP", 41 => "IPv6", 43 => "Routing Header for IPv6", 44 => "Fragment Header for IPv6", 46 => "Reservation Protocol", 47 => "Generic Routing Encapsulation", 50 => "Encap Security Payload", 51 => "Authentication Header", 58 => "ICMPv6", 59 => "No Next Header for IPv6", 60 => "Destination Options for IPv6", 88 => "EIGRP", 89 => "OSPF IGP", 97 => "Ethernet over IP", 103 => "Protocol Independent Multicast", 108 => "IPComp", 112 => "VRRP", 115 => "Layer 2 Tunneling", 132 => "SCTP", 136 => "UDPlite", 137 => "MPLS in IP", _ => return None })
 }
+fn dscp_short(v: u8) -> Cow<'static, str> {
+    match v { 0..=56 if v % 8 == 0 => format!("CS{}", v / 8).into(), 10..=38 if v % 2 == 0 && v % 8 != 0 => format!("AF{}{}", v / 8, v % 8 / 2).into(), 46 => "EF PHB".into(), 44 => "VOICE-ADMIT".into(), 1 => "LE".into(), 4 => "4".into(), _ => "Unknown".into() }
+}
+/// The generated checksum status node, which Wireshark shows without its number.
+pub fn csum_status(cx: &mut Cx, f: &'static Field, verified: bool, ok: bool) {
+    let n = cx.gen(f, Value::U(if verified { ok as u64 } else { 2 }));
+    label!(cx, n, "{}: {}", f.label, if !verified { "Unverified" } else if ok { "Good" } else { "Bad" });
+}
 fn dscp(v: u64) -> Option<&'static str> { Some(match v { 0 => "Default", 8 => "Class Selector 1", 16 => "Class Selector 2", 24 => "Class Selector 3", 32 => "Class Selector 4", 40 => "Class Selector 5", 48 => "Class Selector 6", 56 => "Class Selector 7", 10 => "Assured Forwarding 11", 12 => "Assured Forwarding 12", 14 => "Assured Forwarding 13", 18 => "Assured Forwarding 21", 20 => "Assured Forwarding 22", 22 => "Assured Forwarding 23", 26 => "Assured Forwarding 31", 28 => "Assured Forwarding 32", 30 => "Assured Forwarding 33", 34 => "Assured Forwarding 41", 36 => "Assured Forwarding 42", 38 => "Assured Forwarding 43", 44 => "Voice Admit", 46 => "Expedited Forwarding", 1 => "Lower Effort", _ => return None }) }
 fn icmp_type(v: u64) -> Option<&'static str> { Some(match v { 0 => "Echo (ping) reply", 3 => "Destination unreachable", 4 => "Source quench (flow control)", 5 => "Redirect", 8 => "Echo (ping) request", 9 => "Router advertisement", 10 => "Router solicitation", 11 => "Time-to-live exceeded", 12 => "Parameter problem", 13 => "Timestamp request", 14 => "Timestamp reply", 17 => "Address mask request", 18 => "Address mask reply", _ => return None }) }
 fn icmp6_type(v: u64) -> Option<&'static str> { Some(match v { 1 => "Destination Unreachable", 2 => "Packet Too Big", 3 => "Time Exceeded", 4 => "Parameter Problem", 128 => "Echo (ping) request", 129 => "Echo (ping) reply", 130 => "Multicast Listener Query", 131 => "Multicast Listener Report", 132 => "Multicast Listener Done", 133 => "Router Solicitation", 134 => "Router Advertisement", 135 => "Neighbor Solicitation", 136 => "Neighbor Advertisement", 137 => "Redirect", 143 => "Multicast Listener Report Message v2", _ => return None }) }
@@ -175,18 +184,23 @@ fn ip4<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
         append!(cx, n, ", Src: {}, Dst: {}", cx.src, cx.dst);
         cx.bits(&IP_VER, b, 0, 1, 0xf0)?;
         let n = cx.add(&IP_HL, b, 0, 1, Value::U(hl as u64)); label!(cx, n, ".... {:04b} = Header Length: {hl} bytes ({})", hl / 4, hl / 4);
-        cx.be(&IP_DSF, b, 1, 1)?;
+        let ds = b.u8(1)?;
+        let i = cx.nodes.len(); cx.be(&IP_DSF, b, 1, 1)?;
+        if cx.nodes.len() > i { append!(cx, i, " (DSCP: {}, ECN: {})", dscp_short(ds >> 2), ["Not-ECT", "ECT(1)", "ECT(0)", "CE"][ds as usize & 3]); }
         cx.open(); cx.bits(&IP_DSCP, b, 1, 1, 0xfc)?; cx.bits(&IP_ECN, b, 1, 1, 3)?; cx.close();
         cx.be(&IP_LEN, b, 2, 2)?;
         let id = cx.be(&IP_ID, b, 4, 2)?;
-        cx.bits(&IP_FLAGS, b, 6, 1, 0xe0)?;
+        let i = cx.nodes.len(); let v = cx.bits(&IP_FLAGS, b, 6, 1, 0xe0)?;
+        if cx.nodes.len() > i { for (m, t) in [(4, "Reserved bit"), (2, "Don't fragment"), (1, "More fragments")] { if v & m != 0 { append!(cx, i, ", {t}"); } } }
         cx.open(); cx.flags(b, 6, 1, &[(&IP_RB, 0x80), (&IP_DF, 0x40), (&IP_MF, 0x20)])?; cx.close();
-        cx.add(&IP_OFF, b, 6, 2, Value::U(off as u64));
+        let i = cx.add(&IP_OFF, b, 6, 2, Value::U(off as u64)); let v = fl & 0x1fff;
+        label!(cx, i, "...{} {:04b} {:04b} {:04b} = Fragment Offset: {off}", v >> 12, v >> 8 & 15, v >> 4 & 15, v & 15);
         cx.be(&IP_TTL, b, 8, 1)?; cx.be(&IP_PROTO, b, 9, 1)?;
-        cx.be(&IP_CSUM, b, 10, 2)?;
+        let c = cx.nodes.len(); cx.be(&IP_CSUM, b, 10, 2)?;
         let verify = cx.t.prefs.verify_checksums && b.len() >= hl;
         let ok = verify && checksum(&[&b.d[..hl]]) == 0;
-        cx.gen(&IP_CSUM_ST, Value::U(if !verify { 2 } else { ok as u64 }));
+        if cx.nodes.len() > c { append!(cx, c, "{}", if !verify { " [validation disabled]" } else if ok { " [correct]" } else { " [incorrect]" }); }
+        csum_status(cx, &IP_CSUM_ST, verify, ok);
         if verify && !ok { cx.expert(Sev::Error, "Checksum", "Bad IPv4 header checksum"); }
         cx.ip4(&IP_SRC, b, 12)?; cx.ip4(&IP_DST, b, 16)?;
         if hl > 20 { text!(cx, b, 20, hl - 20, "Options: ({} bytes)", hl - 20); cx.open(); ip_opts(cx, b.sub(20, hl - 20)); cx.close(); }

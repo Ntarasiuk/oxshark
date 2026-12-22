@@ -9,6 +9,14 @@ fields! {
     DPORT = uint("tcp.dstport", "Destination Port").alias(&["tcp.port"]);
     STREAM = uint("tcp.stream", "Stream index");
     COMPLETE = uint("tcp.completeness", "Conversation completeness");
+    PNUM = uint("tcp.stream.pnum", "Stream Packet Number");
+    C_RST = boolean("tcp.completeness.rst", "RST").flag("Present", "Absent");
+    C_FIN = boolean("tcp.completeness.fin", "FIN").flag("Present", "Absent");
+    C_DATA = boolean("tcp.completeness.data", "Data").flag("Present", "Absent");
+    C_ACK = boolean("tcp.completeness.ack", "ACK").flag("Present", "Absent");
+    C_SYNACK = boolean("tcp.completeness.syn-ack", "SYN-ACK").flag("Present", "Absent");
+    C_SYN = boolean("tcp.completeness.syn", "SYN").flag("Present", "Absent");
+    C_STR = string("tcp.completeness.str", "Completeness Flags");
     LEN = uint("tcp.len", "TCP Segment Len");
     SEQ = uint("tcp.seq", "Sequence Number");
     SEQ_RAW = uint("tcp.seq_raw", "Sequence Number (raw)");
@@ -17,16 +25,16 @@ fields! {
     ACK_RAW = uint("tcp.ack_raw", "Acknowledgment number (raw)");
     HLEN = uint("tcp.hdr_len", "Header Length").units("bytes");
     FLAGS = hex("tcp.flags", "Flags", 4);
-    F_RES = boolean("tcp.flags.res", "Reserved");
-    F_AE = boolean("tcp.flags.ae", "Accurate ECN");
-    F_CWR = boolean("tcp.flags.cwr", "Congestion Window Reduced");
-    F_ECE = boolean("tcp.flags.ece", "ECN-Echo");
-    F_URG = boolean("tcp.flags.urg", "Urgent");
-    F_ACK = boolean("tcp.flags.ack", "Acknowledgment");
-    F_PSH = boolean("tcp.flags.push", "Push");
-    F_RST = boolean("tcp.flags.reset", "Reset");
-    F_SYN = boolean("tcp.flags.syn", "Syn");
-    F_FIN = boolean("tcp.flags.fin", "Fin");
+    F_RES = boolean("tcp.flags.res", "Reserved").width(12);
+    F_AE = boolean("tcp.flags.ae", "Accurate ECN").width(12);
+    F_CWR = boolean("tcp.flags.cwr", "Congestion Window Reduced").width(12);
+    F_ECE = boolean("tcp.flags.ece", "ECN-Echo").width(12);
+    F_URG = boolean("tcp.flags.urg", "Urgent").width(12);
+    F_ACK = boolean("tcp.flags.ack", "Acknowledgment").width(12);
+    F_PSH = boolean("tcp.flags.push", "Push").width(12);
+    F_RST = boolean("tcp.flags.reset", "Reset").width(12);
+    F_SYN = boolean("tcp.flags.syn", "Syn").width(12);
+    F_FIN = boolean("tcp.flags.fin", "Fin").width(12);
     F_STR = string("tcp.flags.str", "TCP Flags");
     WIN_RAW = uint("tcp.window_size_value", "Window");
     WIN = uint("tcp.window_size", "Calculated window size");
@@ -180,7 +188,9 @@ fn tcp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     let ra = if fl & 16 != 0 { rel(ack, 1 - a.dir) } else { 0 };
     let (cap, wl) = t.lens(cx.pkt);
     let plen = pay.len() as u32 + if b.src == 0 { wl - cap } else { 0 };
-    append!(cx, n, ", Src Port: {sp}, Dst Port: {dp}, Seq: {rs}, Ack: {ra}, Len: {plen}");
+    append!(cx, n, ", Src Port: {sp}, Dst Port: {dp}, Seq: {rs}");
+    if fl & 16 != 0 { append!(cx, n, ", Ack: {ra}"); }
+    append!(cx, n, ", Len: {plen}");
 
     if cx.wants_info() {
         let mut tag = String::new();
@@ -195,12 +205,12 @@ fn tcp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     }
     if cx.mode != Mode::Columns {
         cx.be(&SPORT, b, 0, 2)?; cx.be(&DPORT, b, 2, 2)?;
-        if let Some(s) = st { cx.gen(&STREAM, Value::U(s.num as u64)); cx.gen(&COMPLETE, Value::U(s.completeness as u64)); }
+        if let Some(s) = st { cx.gen(&STREAM, Value::U(s.num as u64)); completeness(cx, s, b); }
         cx.gen(&LEN, Value::U(plen as u64));
         let i = cx.add(&SEQ, b, 4, 4, Value::U(rs as u64)); if !abs { append!(cx, i, "    (relative sequence number)"); }
         cx.be(&SEQ_RAW, b, 4, 4)?;
-        cx.gen(&NXTSEQ, Value::U(rs.wrapping_add(plen + (fl & 1) as u32 + (fl >> 1 & 1) as u32) as u64));
-        let i = cx.add(&ACK, b, 8, 4, Value::U(ra as u64)); if !abs { append!(cx, i, "    (relative ack number)"); }
+        let i = cx.gen(&NXTSEQ, Value::U(rs.wrapping_add(plen + (fl & 1) as u32 + (fl >> 1 & 1) as u32) as u64)); if !abs { append!(cx, i, "    (relative sequence number)"); }
+        let i = cx.add(&ACK, b, 8, 4, Value::U(ra as u64)); if !abs && fl & 16 != 0 { append!(cx, i, "    (relative ack number)"); }
         cx.be(&ACK_RAW, b, 8, 4)?;
         let i = cx.add(&HLEN, b, 12, 1, Value::U(hl as u64)); label!(cx, i, "{:04b} .... = Header Length: {hl} bytes ({})", hl / 4, hl / 4);
         let i = cx.add(&FLAGS, b, 12, 2, Value::U(fl as u64)); label!(cx, i, "Flags: 0x{fl:03x} ({})", flag_names(fl));
@@ -219,12 +229,15 @@ fn tcp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
         cx.gen(&WIN, Value::U(a.win as u64));
         if fl & 2 == 0 {
             let f = match st { Some(s) if s.wscale(a.dir).is_some() => 1i64 << s.wscale(a.dir).unwrap().min(14), Some(s) if s.completeness & 3 != 0 => -2, _ => -1 };
-            cx.gen(&WIN_SCALE, Value::I(f));
+            let i = cx.gen(&WIN_SCALE, Value::I(f));
+            if f < 0 { append!(cx, i, " ({})", if f == -1 { "unknown" } else { "no window scaling used" }); }
         }
         cx.be(&CSUM, b, 16, 2)?;
+        let i = cx.nodes.len().wrapping_sub(1);
         let verify = t.prefs.verify_checksums && (b.src != 0 || cap == wl);
         let ok = verify && pseudo_ok(cx, 6, b);
-        cx.gen(&CSUM_ST, Value::U(if !verify { 2 } else { ok as u64 }));
+        append!(cx, i, "{}", if !verify { " [unverified]" } else if ok { " [correct]" } else { " [incorrect]" });
+        super::ip::csum_status(cx, &CSUM_ST, verify, ok);
         if verify && !ok { cx.expert(Sev::Error, "Checksum", "Bad checksum"); }
         cx.be(&URG, b, 18, 2)?;
     }
@@ -257,7 +270,7 @@ fn tcp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
                 cx.close();
             }
         }
-        if !pay.is_empty() { cx.add(&PAYLOAD, pay, 0, pay.len(), Value::Y(pay.d)); }
+        if !pay.is_empty() { let i = cx.add(&PAYLOAD, pay, 0, pay.len(), Value::Y(pay.d)); label!(cx, i, "TCP payload ({} bytes)", pay.len()); }
     }
     if hl < 20 { return Err(Short); }
     if cx.stop_l4 { return Ok(()); }
@@ -336,6 +349,18 @@ impl<'a> Cx<'a> {
         }
     }
 }
+fn completeness<'a>(cx: &mut Cx<'a>, s: &crate::stream::Stream, b: Buf<'a>) {
+    let c = s.completeness as u64;
+    if cx.interest.is_none_or(|i| i.iter().any(|f| std::ptr::eq(*f, &PNUM))) { cx.gen(&PNUM, Value::U(s.pkts.partition_point(|p| *p <= cx.pkt) as u64)); }
+    let n = cx.gen(&COMPLETE, Value::U(c));
+    label!(cx, n, "Conversation completeness: {} ({c})", match c { 1 => "Incomplete, SYN_SENT", 3 => "Incomplete, CLIENT_ESTABLISHED", 7 => "Incomplete, ESTABLISHED", 15 => "Incomplete, DATA", _ if c & 7 == 7 && c & 8 != 0 => "Complete, WITH_DATA", _ if c & 7 == 7 => "Complete, NO_DATA", _ => "Incomplete" });
+    cx.open();
+    let at = Buf { d: &[], src: b.src, base: 0 };
+    for (f, m) in [(&C_RST, 32), (&C_FIN, 16), (&C_DATA, 8), (&C_ACK, 4), (&C_SYNACK, 2), (&C_SYN, 1)] { let i = cx.add(f, at, 0, 0, Value::B(c & m != 0)); if i != NOP { cx.nodes[i].mask = m; } }
+    let t: String = "RFDASS".chars().enumerate().map(|(i, x)| if c >> (5 - i) & 1 == 1 { x } else { '·' }).collect();
+    let t = if c == 0 { "[ Null ]" } else { cx.arena.alloc_str(&t) }; cx.gen(&C_STR, Value::S(t));
+    cx.close();
+}
 fn flag_names(f: u16) -> String {
     let v: Vec<&str> = [(1, "FIN"), (2, "SYN"), (4, "RST"), (8, "PSH"), (16, "ACK"), (32, "URG"), (64, "ECE"), (128, "CWR"), (256, "AE")].iter().filter(|x| f & x.0 != 0).map(|x| x.1).collect();
     if v.is_empty() { "<None>".into() } else { v.join(", ") }
@@ -351,9 +376,10 @@ fn tcp_opts<'a>(cx: &mut Cx<'a>, b: Buf<'a>, peer_isn: u32) -> R {
     let mut o = 0;
     while o < b.len() {
         let t = b.u8(o)?;
-        if t < 2 { cx.add(if t == 0 { &O_EOL } else { &O_NOP }, b, o, 1, Value::None); cx.open(); cx.be(&O_KIND, b, o, 1)?; cx.close(); o += 1; if t == 0 { break; } continue; }
+        if t < 2 { cx.add(if t == 0 { &O_EOL } else { &O_NOP }, b, o, 1, Value::None); append!(cx, k, ", {}", if t == 0 { "End of Option List (EOL)" } else { "No-Operation (NOP)" }); cx.open(); cx.be(&O_KIND, b, o, 1)?; cx.close(); o += 1; if t == 0 { break; } continue; }
         let l = b.u8(o + 1)? as usize;
         if l < 2 { break; }
+        append!(cx, k, ", {}", match t { 2 => "Maximum segment size", 3 => "Window scale", 4 => "SACK permitted", 5 => "SACK", 8 => "Timestamps", 19 => "TCP MD5 signature", 28 => "User Timeout", 29 => "TCP AO", 30 => "Multipath TCP", 34 => "TCP Fast Open", 253 | 254 => "Experimental", _ => "Unknown" });
         let f = match t { 2 => &O_MSSP, 3 => &O_WSP, 4 => &O_SACKP, 5 => &O_SACK, 8 => &O_TS, 19 => &O_MD5, 28 => &O_UTO, 29 => &O_AO, 30 => &O_MPTCPP, 34 => &O_TFOP, 253 | 254 => &O_EXP, _ => &O_UNK };
         let n = cx.add(f, b, o, l, Value::None);
         cx.open(); cx.be(&O_KIND, b, o, 1)?; cx.be(&O_LEN, b, o + 1, 1)?;
