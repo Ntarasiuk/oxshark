@@ -194,9 +194,13 @@ pub fn import(file: &Path, out: &Path, link: u16, udp: Option<&str>) -> Result<(
         let Some(p) = pk.last_mut() else { continue };
         if off > p.len() { bail!("packet {}: bytes are missing before offset {off:x}", pk.len()); }
         p.truncate(off);
-        // Two or more spaces end the hex column once a full row was read, so ASCII is not parsed.
-        for w in rest.split(' ').filter(|w| !w.is_empty()).take(16) {
+        // A wide gap starts the ASCII column; a double space after eight bytes is only a separator.
+        let (mut n, mut gap) = (0, 0);
+        for w in rest.split(' ') {
+            if w.is_empty() { gap += 1; continue; }
+            if n > 0 && gap > (n == 8) as usize || n == 16 { break; }
             match (w.len(), u8::from_str_radix(w, 16)) { (2, Ok(b)) => p.push(b), _ => break }
+            n += 1; gap = 0;
         }
     }
     pk.retain(|p| !p.is_empty());
