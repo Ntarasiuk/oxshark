@@ -201,8 +201,8 @@ fields! {
     O120A = ipv4("dhcp.option.sip_server.address", "SIP Server Address");
     O121 = bytes("dhcp.option.classless_static_route", "Classless Static Route");
     O124E = uint("dhcp.option.vi_class.enterprise", "Enterprise").vals_fn(enterprise);
-    O124L = uint("dhcp.option.vi_class.data_length", "Data Length");
-    O124D = bytes("dhcp.option.vi_class.vendor_class_data", "Vendor Class data");
+    O124L = uint("dhcp.option.vi_class.length", "Length"); O124I = uint("dhcp.option.vi_class.vendor_class_data.item.length", "Length");
+    O124D = bytes("dhcp.option.vi_class.vendor_class_data.item.data", "Data");
     O125E = uint("dhcp.option.vi.enterprise", "Enterprise").vals_fn(enterprise);
     O136 = ipv4("dhcp.option.pana_agent", "PAA IPv4 Address");
     O137 = string("dhcp.option.lost_server_domain_name", "LoST Server Domain Name");
@@ -508,7 +508,9 @@ fn routes<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     }
     Ok(())
 }
-fn vi_class<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R { let mut o = 0; while o < b.len() { cx.be(&O124E, b, o, 4)?; cx.open(); let l = cx.be(&O124L, b, o + 4, 1)? as usize; cx.bytes(&O124D, b, o + 5, l)?; cx.close(); o += 5 + l; } Ok(()) }
+fn vi_class<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R { let mut o = 0; while o < b.len() { cx.be(&O124E, b, o, 4)?; cx.open(); let l = cx.be(&O124L, b, o + 4, 1)? as usize; let e = o + 5 + l; b.bytes(o + 5, l)?; let mut p = o + 5;
+    while p < e { let n = b.u8(p)? as usize; let fits = p + 1 + n <= e; text!(cx, b, p, if fits { n + 1 } else { e - p }, "Vendor Class Data Item"); cx.open(); if fits { cx.be(&O124I, b, p, 1)?; if n > 0 { cx.bytes(&O124D, b, p + 1, n)?; } p += n + 1; } else { cx.bytes(&O124D, b, p, e - p)?; p = e; } cx.close(); }
+    cx.close(); o = e; } Ok(()) }
 fn vi_info<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R { let mut o = 0; while o < b.len() { cx.be(&O125E, b, o, 4)?; o += 5 + b.u8(o + 4)? as usize; } Ok(()) }
 fn lq_status<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R { cx.be(&O151, b, 0, 1)?; if b.len() > 1 { cx.str(&O151M, b, 1, b.len() - 1)?; } Ok(()) }
 fn pcp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R { let mut o = 0; while o < b.len() { text!(cx, b, o, 1, "PCP server list"); cx.open(); let l = cx.be(&O158L, b, o, 1)? as usize; let n = l / 4; for i in 0..n { cx.ip4(&O158A, b, o + 1 + 4 * i)?; } cx.close(); o += 1 + 4 * n.max(1); } Ok(()) }

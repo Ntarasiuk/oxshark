@@ -31,13 +31,16 @@ pub mod dhcp;
 pub mod dhcpv6;
 pub mod kerberos;
 pub mod ldap;
+pub mod mail;
 pub mod monitor;
 pub mod netbios;
 pub mod ntp;
 pub mod radius;
 pub mod rip;
 pub mod snmp;
+pub mod rtp;
 pub mod simple;
+pub mod sip;
 pub mod cflow;
 pub mod sflow;
 pub mod stun;
@@ -67,14 +70,18 @@ pub mod smb2;
 pub mod rpc;
 pub mod storage;
 pub mod remote;
+pub mod text;
+pub mod voip;
+pub mod xmpp;
 
 pub static MODULES: &[&Module] = &[
-    &frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE, &records::MODULE, &http::MODULE, &http2::MODULE, &websocket::MODULE, &media::MODULE,
-    &tls::MODULE, &x509::MODULE, &dtls::MODULE, &quic::MODULE, &http3::MODULE, &ssh::MODULE, &wireguard::MODULE, &openvpn::MODULE,
-    &isakmp::MODULE, &dns::MODULE, &ber::MODULE, &dhcp::MODULE, &dhcpv6::MODULE, &diameter::MODULE, &radius::MODULE, &tacacs::MODULE,
-    &stun::MODULE, &sflow::MODULE, &cflow::MODULE, &kerberos::MODULE, &ldap::MODULE, &monitor::MODULE, &netbios::MODULE, &ntp::MODULE,
-    &rip::MODULE, &snmp::MODULE, &simple::MODULE, &teredo::MODULE, &tunnel::MODULE, &gtp::MODULE, &fhrp::MODULE, &pim::MODULE,
-    &ospf::MODULE, &bgp::MODULE, &isis::MODULE, &rsvp::MODULE, &exported::MODULE, &l2ctl::MODULE, &ptp::MODULE, &openflow::MODULE,
-    &wifi::MODULE, &wpan::MODULE, &bluetooth::MODULE, &winauth::MODULE, &dcerpc::MODULE, &smb::MODULE, &smb2::MODULE, &rpc::MODULE,
-    &storage::MODULE, &remote::MODULE,
+    &frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE, &records::MODULE, &http::MODULE, &http2::MODULE, &websocket::MODULE,
+    &media::MODULE, &tls::MODULE, &x509::MODULE, &dtls::MODULE, &quic::MODULE, &http3::MODULE, &ssh::MODULE, &wireguard::MODULE,
+    &openvpn::MODULE, &isakmp::MODULE, &dns::MODULE, &ber::MODULE, &dhcp::MODULE, &dhcpv6::MODULE, &diameter::MODULE, &radius::MODULE,
+    &tacacs::MODULE, &stun::MODULE, &sflow::MODULE, &cflow::MODULE, &kerberos::MODULE, &ldap::MODULE, &monitor::MODULE, &netbios::MODULE,
+    &ntp::MODULE, &rip::MODULE, &snmp::MODULE, &simple::MODULE, &teredo::MODULE, &tunnel::MODULE, &gtp::MODULE, &fhrp::MODULE,
+    &pim::MODULE, &ospf::MODULE, &bgp::MODULE, &isis::MODULE, &rsvp::MODULE, &exported::MODULE, &l2ctl::MODULE, &ptp::MODULE,
+    &openflow::MODULE, &wifi::MODULE, &wpan::MODULE, &bluetooth::MODULE, &winauth::MODULE, &dcerpc::MODULE, &smb::MODULE, &smb2::MODULE,
+    &rpc::MODULE, &storage::MODULE, &remote::MODULE, &text::MODULE, &mail::MODULE, &rtp::MODULE, &sip::MODULE, &voip::MODULE,
+    &xmpp::MODULE,
 ];
