@@ -1,0 +1,5 @@
+/target
+*.pcap
+*.pcapng
+!/tests/data/*
+.DS_Store

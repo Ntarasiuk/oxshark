@@ -1,0 +1,15 @@
+[package]
+name = "oxshark"
+description = "A fast, Wireshark-compatible packet analyzer (command line)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oxshark-core.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
+ctrlc = "3"
+mimalloc = { version = "0.1", default-features = false }
