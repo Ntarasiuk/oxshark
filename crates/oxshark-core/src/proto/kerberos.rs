@@ -293,6 +293,7 @@ fn kerberos<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
         cx.open(); cx.bits(&RM_R, b, 0, 4, 0x8000_0000)?; cx.bits(&RM_L, b, 0, 4, 0x7fff_ffff)?; cx.close();
         o = 4;
     }
+    cx.info.clear();
     let b = b.at(o);
     let t = tlv(b.d, 0)?;
     if t.id & 0xe0 != 0x60 { return Err(Short); }
