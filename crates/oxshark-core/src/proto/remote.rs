@@ -5,10 +5,10 @@ use crate::field::*;
 use crate::stream::{Decoder, Frame, FrameCx, Val};
 
 fields! {
-    T1_CHAN = uint("t125.channelId", "channelId");
+    T1_CHAN = uint("t124.channelId", "channelId");
     T1_CON = uint("t125.ConnectMCSPDU", "ConnectMCSPDU").vals(&[(101, "connect-initial"), (102, "connect-response")]);
-    T1_DOM = uint("t125.DomainMCSPDU", "DomainMCSPDU").vals_fn(mcs_name);
-    T1_INIT = uint("t125.initiator", "initiator");
+    T1_DOM = uint("t124.DomainMCSPDU", "DomainMCSPDU").vals_fn(mcs_name);
+    T1_INIT = uint("t124.initiator", "initiator");
     AF = proto("afp", "Apple Filing Protocol", "AFP");
     AF_UAM = uint("afp.UAM", "UAM");
     AF_VERSION = uint("afp.Version", "AFP Version");
@@ -560,7 +560,7 @@ fn mcs<'a>(cx: &mut Cx<'a>, b: Buf<'a>, io: u16) -> R {
     let user = |cx: &mut Cx<'a>, o: usize| -> R { let v = b.be16(o)? as u64 + 1001; cx.add(&T1_INIT, b, o, 2, Value::U(v)); Ok(()) };
     let mut r = Ok(());
     match op {
-        11 => { cx.add(&T1_RESULT, b, 1, 1, Value::U(b.u8(1)? as u64 >> 3 & 0)); if t & 2 != 0 { user(cx, 2)?; } }
+        11 => { cx.add(&T1_RESULT, b, 1, 1, Value::U(0)); if t & 2 != 0 { user(cx, 2)?; } }
         14 => { user(cx, 1)?; let c = cx.be(&T1_CHAN, b, 3, 2)?; info_add!(cx, "{c}"); }
         15 => { cx.add(&T1_RESULT, b, 1, 1, Value::U(0)); user(cx, 2)?; if t & 2 != 0 { let c = cx.be(&T1_CHAN, b, 6, 2)?; info_add!(cx, "{c}"); } }
         25 | 26 => {

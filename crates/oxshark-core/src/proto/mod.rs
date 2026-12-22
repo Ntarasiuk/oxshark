@@ -84,6 +84,7 @@ pub mod store;
 pub mod msg;
 pub mod p2p;
 pub mod building;
+pub mod apps;
 
 pub static MODULES: &[&Module] = &[
     &frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE, &records::MODULE, &http::MODULE, &http2::MODULE, &websocket::MODULE,
@@ -95,5 +96,5 @@ pub static MODULES: &[&Module] = &[
     &openflow::MODULE, &wifi::MODULE, &wpan::MODULE, &bluetooth::MODULE, &winauth::MODULE, &dcerpc::MODULE, &smb::MODULE, &smb2::MODULE,
     &rpc::MODULE, &storage::MODULE, &remote::MODULE, &text::MODULE, &mail::MODULE, &rtp::MODULE, &sip::MODULE, &voip::MODULE,
     &xmpp::MODULE, &usb::MODULE, &iot::MODULE, &scada::MODULE, &fieldbus::MODULE, &sql::MODULE, &nosql::MODULE, &tds::MODULE,
-    &store::MODULE, &msg::MODULE, &p2p::MODULE, &building::MODULE,
+    &store::MODULE, &msg::MODULE, &p2p::MODULE, &building::MODULE, &apps::MODULE,
 ];

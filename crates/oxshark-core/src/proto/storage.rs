@@ -518,7 +518,7 @@ impl Decoder for Iscsi {
         let itt = be32(d, 16).unwrap_or(0);
         m.push((&IS_DG, Val::U(dg as u64)));
         match op {
-            1 => { if self.cmds.len() < 1 << 16 { self.cmds.insert(itt, Task { pkt: cx.pkt + 1, ts: cx.ts, cdb: be16(d, 32).unwrap_or(0) | 0x8000 >> 15 & 0, lun: lun(&d[8..]), ..Default::default() }); } }
+            1 => { if self.cmds.len() < 1 << 16 { self.cmds.insert(itt, Task { pkt: cx.pkt + 1, ts: cx.ts, cdb: be16(d, 32).unwrap_or(0), lun: lun(&d[8..]), ..Default::default() }); } }
             0x23 => {
                 for kv in d[48 + ahs..].split(|b| *b == 0) { match kv { b"HeaderDigest=CRC32C" => self.dig |= 1, b"DataDigest=CRC32C" => self.dig |= 2, b"HeaderDigest=None" => self.dig &= 2, b"DataDigest=None" => self.dig &= 1, _ => {} } }
                 if d[1] & 0x83 == 0x83 && d[36] == 0 { self.on = self.dig; }

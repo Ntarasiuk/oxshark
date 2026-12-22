@@ -140,9 +140,11 @@ fields! {
 }
 
 pub static MODULE: Module = Module { fields: FIELDS, dissectors: &[
-    Dissector::new(&RS, resp).on(&[On(Tcp, 6379), HeurTcp]).heur(is_resp).frame(resp_frame),
+    Dissector::new(&RS, resp).on(&[On(Tcp, 6379)]).heur(is_resp).frame(resp_frame),
+    Dissector::new(&RS, resp).on(&[HeurTcp]).heur(|d| is_resp(d) && d[0] == b'*' && d.len() > 7 && d[d.iter().position(|c| *c == b'\n').unwrap_or(0) + 1..].first() == Some(&b'$')).frame(resp_frame),
     Dissector::new(&MC, memcache).on(&[On(Tcp, 11211)]).heur(is_memcache).decoder(|| Box::new(Mc)),
-    Dissector::new(&MG, mongo).on(&[On(Tcp, 27017), HeurTcp]).heur(is_mongo).frame(|d| fixed(d, 16, |d| le32(d, 0).filter(|n| (16..1 << 28).contains(n)).map(|n| n as usize))),
+    Dissector::new(&MG, mongo).on(&[HeurTcp]).heur(is_mongo_query).frame(|d| fixed(d, 16, |d| le32(d, 0).filter(|n| (16..1 << 28).contains(n)).map(|n| n as usize))),
+    Dissector::new(&MG, mongo).on(&[On(Tcp, 27017)]).heur(is_mongo).frame(|d| fixed(d, 16, |d| le32(d, 0).filter(|n| (16..1 << 28).contains(n)).map(|n| n as usize))),
 ] };
 
 // ---- RESP ----
@@ -298,7 +300,9 @@ fn mc_bin<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
 }
 
 // ---- MongoDB ----
-fn is_mongo(d: &[u8]) -> bool { d.len() >= 16 && le32(d, 0).is_some_and(|n| (16..1 << 27).contains(&n)) && le32(d, 12).is_some_and(|o| matches!(o, 1 | 1000 | 2001..=2007 | 2010..=2013)) }
+/// A first request: OP_MSG or OP_QUERY that answers nothing and has plausible flags.
+fn is_mongo_query(d: &[u8]) -> bool { is_mongo(d) && d.len() > 26 && le32(d, 8) == Some(0) && match le32(d, 12) { Some(2013) => le32(d, 16).is_some_and(|f| f & !0x1_0003 == 0) && d[20] < 2, Some(2004) => le32(d, 16).is_some_and(|f| f < 256) && d[20..].iter().take(120).position(|c| *c == 0).is_some_and(|e| d[20..20 + e].contains(&b'.') && d[20..20 + e].iter().all(|c| (0x20..0x7f).contains(c))), _ => false } }
+fn is_mongo(d: &[u8]) -> bool { d.len() >= 16 && le32(d, 0).is_some_and(|n| (16..48 << 20).contains(&n) && d.len() >= (n as usize).min(1000)) && le32(d, 12).is_some_and(|o| matches!(o, 1 | 1000 | 2001..=2007 | 2010..=2013)) }
 /// Raw Snappy block; None on corrupt input or when the output would exceed `max`.
 pub fn snappy(d: &[u8], max: usize) -> Option<Vec<u8>> {
     let (mut n, mut o, mut s) = (0usize, 0, 0); loop { let c = *d.get(o)?; n |= ((c & 0x7f) as usize) << s; o += 1; if c < 0x80 { break; } s += 7; if s > 28 { return None; } }

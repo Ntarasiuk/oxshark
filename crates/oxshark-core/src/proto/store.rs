@@ -181,7 +181,7 @@ static CQ_V5: Field = uint("cql.x.segment", "");
 
 pub static MODULE: Module = Module { fields: FIELDS, dissectors: &[
     Dissector::new(&CQ, cql).on(&[On(Tcp, 9042)]).heur(|d| (1..=6).contains(&(d[0] & 0x7f)) || d.len() > 5).decoder(|| Box::new(Cql::default())),
-    Dissector::new(&CQ, cql).on(&[HeurTcp]).heur(is_cql).decoder(|| Box::new(Cql::default())),
+    Dissector::new(&CQ, cql).on(&[HeurTcp]).heur(|d| is_cql(d) && matches!(d[0], 3..=5) && d.len() == 9 + be32(d, 5).unwrap_or(0) as usize && (d[4] == 1 || d[4] == 5 && d[1] == 0 && d.len() == 9)).decoder(|| Box::new(Cql::default())),
     Dissector::new(&ES, es_tcp).on(&[On(Tcp, 9300), HeurTcp]).heur(|d| d.len() >= 6 && d.starts_with(b"ES") && be32(d, 2).is_some_and(|n| n == u32::MAX || n < 1 << 28)).frame(es_frame),
     Dissector::new(&ES, es_ping).on(&[On(Udp, 54328)]).heur(|d| d.starts_with(&[1, 9, 8, 4])),
     Dissector::new(&CB, couchbase).on(&[On(Tcp, 11210)]).heur(|d| matches!(d[0], 0x80..=0x83 | 8 | 0x18)).frame(|d| fixed(d, 24, |d| be32(d, 8).filter(|n| *n < 1 << 28).map(|n| n as usize + 24))),

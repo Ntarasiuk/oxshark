@@ -253,10 +253,10 @@ pub static MODULE: Module = Module { fields: FIELDS, dissectors: &[
     Dissector::new(&BT, bittorrent).on(&[HeurTcp]).heur(|d| d.starts_with(b"\x13BitTorrent protocol")).decoder(|| Box::new(Bt::default())),
     Dissector::new(&DH, dht).on(&[HeurUdp]).heur(|d| d.len() > 12 && d.starts_with(b"d") && d.ends_with(b"e") && matches!(d.get(1..5), Some(b"1:ad" | b"1:rd" | b"1:el" | b"2:ip" | b"1:q4" | b"1:y1")) && d.windows(5).any(|w| matches!(w, b"1:y1:"))),
     // A connection opens with ST_SYN, sequence number 1 and nothing acknowledged.
-    Dissector::new(&UT, utp).on(&[HeurUdp]).heur(|d| d.len() >= 20 && d.len() < 40 && d[0] == 0x41 && d[1] < 3 && d[16..20] == [0, 1, 0, 0] && (d[1] != 0 || d.len() == 20)),
+    Dissector::new(&UT, utp).on(&[HeurUdp]).heur(|d| d.len() >= 20 && d.len() < 40 && d[0] == 0x41 && d[1] < 3 && d[16..20] == [0, 1, 0, 0] && (d[1] != 0 || d.len() == 20)).decoder(|| Box::new(Utp)),
     Dissector::new(&BC, bitcoin).on(&[On(Tcp, 8333), On(Tcp, 18333), HeurTcp]).heur(|d| d.len() >= 24 && bc_magic(d) && d[4].is_ascii_lowercase()).frame(|d| many(d, |d| if d.len() < 24 { None } else if !bc_magic(d) { Some(0) } else { le32(d, 16).map(|n| if n > 1 << 25 { 0 } else { n as usize + 24 }) })),
     Dissector::new(&SO, socks).on(&[On(Tcp, 1080)]).heur(|d| matches!(d[0], 4 | 5)).decoder(|| Box::new(Socks::default())),
-    Dissector::new(&SO, socks).on(&[HeurTcp]).heur(|d| d.len() >= 3 && d[0] == 5 && matches!(d[1], 1..=4) && d.len() == d[1] as usize + 2 && d[2..].iter().all(|m| *m < 3) && d[2..].windows(2).all(|w| w[0] < w[1])).decoder(|| Box::new(Socks::default())),
+    Dissector::new(&SO, socks).on(&[HeurTcp]).heur(|d| (3..6).contains(&d.len()) && d[0] == 5 && matches!(d[1], 1..=4) && d.len() == d[1] as usize + 2 && d[2..].iter().all(|m| *m < 3) && d[2..].windows(2).all(|w| w[0] < w[1])).decoder(|| Box::new(Socks::default())),
 ] };
 
 // ---- BitTorrent ----
@@ -367,6 +367,10 @@ fn addr(b: Buf, o: usize, n: usize) -> R<String> { let p = b.be16(o + n - 2)?; O
 fn dht_addr<'a>(cx: &mut Cx<'a>, b: Buf<'a>, o: usize, n: usize) -> R { if n == 6 { cx.ip4(&DH_IP, b, o)?; } else { cx.ip6(&DH_IP6, b, o)?; } cx.be(&DH_PORT, b, o + n - 2, 2)?; Ok(()) }
 
 // ---- uTP ----
+/// Keeps a UDP flow uTP once its SYN was seen: later packets are too plain to recognise alone.
+struct Utp;
+static UT_K: Field = uint("bt-utp.x.seen", "");
+impl Decoder for Utp { fn frame(&mut self, d: &[u8], cx: &mut FrameCx) -> Frame { if d.len() >= 20 && d[0] & 15 == 1 && d[0] >> 4 < 5 { cx.meta.kv.push((&UT_K, Val::U(1))); } Frame::Pdu(d.len().max(1)) } }
 fn utp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     cx.layer(&UT, b, b.len()); let t = b.u8(0)? >> 4; if b.u8(0)? & 15 != 1 || t > 4 { info!(cx, "uTP data"); cx.bytes(&UT_DATA, b, 0, b.len())?; return Ok(()); }
     cx.bits(&UT_VER, b, 0, 1, 0xf)?; cx.bits(&UT_TYPE, b, 0, 1, 0xf0)?; let mut x = cx.be(&UT_NEXT_EXTENSION_TYPE, b, 1, 1)?; let id = cx.be(&UT_CONNECTION_ID, b, 2, 2)?; cx.be(&UT_TIMESTAMP_US, b, 4, 4)?; cx.be(&UT_TIMESTAMP_DIFF_US, b, 8, 4)?; let w = cx.be(&UT_WND_SIZE, b, 12, 4)?; let s = cx.be(&UT_SEQ_NR, b, 16, 2)?; let a = cx.be(&UT_ACK_NR, b, 18, 2)?; let mut o = 20;
@@ -467,17 +471,17 @@ impl Decoder for Socks {
 }
 fn so_show<'a>(cx: &mut Cx<'a>, b: Buf<'a>, o: usize) -> R { let t = cx.be(&SO_ADDRESS_TYPE, b, o, 1)?; let o = match t { 1 => { cx.ip4(&SO_DST, b, o + 1)?; o + 5 } 4 => { cx.ip6(&SO_DSTV6, b, o + 1)?; o + 17 } 3 => { let n = b.u8(o + 1)? as usize; cx.str(&SO_REMOTE_NAME, b, o + 2, n)?; o + 2 + n } _ => o + 1 }; cx.be(&SO_PORT, b, o, 2)?; Ok(()) }
 fn socks<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
-    cx.layer(&SO, b, b.len()); let kv = Kv::of(cx); let k = kv.u(&SO_K).unwrap_or(if b.u8(0)? == 4 { 7 } else { 1 }); let v = kv.u(&SO_V).unwrap_or(5); info!(cx, "Version: {v} "); let cn = |c: u8| SO_COMMAND.lookup(c as u64).unwrap_or("Unknown");
+    cx.layer(&SO, b, b.len()); let kv = Kv::of(cx); let k = kv.u(&SO_K).unwrap_or(if b.u8(0)? == 4 { 7 } else { 1 }); let v = kv.u(&SO_V).unwrap_or(5); info!(cx, "Version: {v} ");
     match k {
-        1 => { cx.be(&SO_VERSION, b, 0, 1)?; let n = b.u8(1)? as usize; text!(cx, b, 1, n + 1, "Client Authentication Methods"); cx.open(); cx.be(&SO_AUTH_METHOD_COUNT, b, 1, 1)?; for i in 0..n { let m = cx.be(&SO_AUTH_METHOD, b, 2 + i, 1)?; if cx.full() { let k = cx.nodes.len() - 1; label!(cx, k, "Method[{i}]: {m} ({})", so_auth(m)); } } cx.close(); info_add!(cx, "Connect to server request"); }
-        2 => { cx.be(&SO_VERSION, b, 0, 1)?; let m = cx.be(&SO_AUTH_ACCEPTED_METHOD, b, 1, 1)?; if cx.full() { let k = cx.nodes.len() - 1; label!(cx, k, "Accepted Auth Method: 0x{m:x} ({})", so_auth(m)); } info_add!(cx, "Connect to server response"); }
-        3 => { cx.gen(&SO_VERSION, Value::U(5)); cx.be(&SO_SUBNEGOTIATION_VERSION, b, 0, 1)?; let n = b.u8(1)? as usize; cx.str(&SO_USERNAME, b, 2, n)?; let p = b.u8(2 + n)? as usize; cx.str(&SO_PASSWORD, b, 3 + n, p)?; info_add!(cx, "User authentication request"); }
-        4 => { cx.gen(&SO_VERSION, Value::U(5)); cx.be(&SO_SUBNEGOTIATION_VERSION, b, 0, 1)?; let s = cx.be(&SO_AUTH_STATUS, b, 1, 1)?; if cx.full() { let k = cx.nodes.len() - 1; label!(cx, k, "Status: {s} ({})", if s == 0 { "success" } else { "failure" }); } info_add!(cx, "User authentication reply"); }
-        5 => { cx.be(&SO_VERSION, b, 0, 1)?; let c = b.u8(1)?; cx.be(&SO_COMMAND, b, 1, 1)?; cx.be(&SO_RESERVED, b, 2, 1)?; so_show(cx, b, 3)?; info_add!(cx, "Command Request - {}", cn(c)); }
-        6 => { cx.be(&SO_VERSION, b, 0, 1)?; cx.be(&SO_RESULTS5, b, 1, 1)?; cx.be(&SO_RESERVED, b, 2, 1)?; so_show(cx, b, 3)?; info_add!(cx, "Command Response - {}", cn(kv.u(&SO_C).unwrap_or(0) as u8)); }
-        7 => { cx.be(&SO_VERSION, b, 0, 1)?; let c = b.u8(1)?; cx.be(&SO_COMMAND, b, 1, 1)?; cx.be(&SO_PORT, b, 2, 2)?; cx.ip4(&SO_DST, b, 4)?; let (_, e) = cx.cstr(&SO_USERNAME, b, 8)?; if b.d[4..7] == [0; 3] && b.d[7] != 0 { cx.cstr(&SO_V4A_DNS_NAME, b, e)?; } info_add!(cx, "Command Request - {}", cn(c)); }
-        8 => { cx.be(&SO_VERSION, b, 0, 1)?; cx.be(&SO_RESULTS, b, 1, 1)?; cx.be(&SO_PORT, b, 2, 2)?; cx.ip4(&SO_DST, b, 4)?; info_add!(cx, "Command Response - {}", cn(kv.u(&SO_C).unwrap_or(0) as u8)); }
-        9 => { cx.gen(&SO_VERSION, Value::U(5)); cx.be(&SO_SUBNEGOTIATION_VERSION, b, 0, 1)?; cx.be(&SO_GSSAPI_COMMAND, b, 1, 1)?; if b.len() >= 4 { let n = cx.be(&SO_GSSAPI_LENGTH, b, 2, 2)? as usize; if n > 0 { cx.bytes(&SO_GSSAPI_DATA, b, 4, n)?; } } info_add!(cx, "GSSAPI authentication {}", if cx.dir == 0 { "request" } else { "reply" }); }
+        1 => { cx.be(&SO_VERSION, b, 0, 1)?; let n = b.u8(1)? as usize; text!(cx, b, 1, n + 1, "Client Authentication Methods"); cx.open(); cx.be(&SO_AUTH_METHOD_COUNT, b, 1, 1)?; for i in 0..n { let m = cx.be(&SO_AUTH_METHOD, b, 2 + i, 1)?; if cx.full() { let k = cx.nodes.len() - 1; label!(cx, k, "Method[{i}]: {m} ({})", so_auth(m)); } } cx.close(); }
+        2 => { cx.be(&SO_VERSION, b, 0, 1)?; let m = cx.be(&SO_AUTH_ACCEPTED_METHOD, b, 1, 1)?; if cx.full() { let k = cx.nodes.len() - 1; label!(cx, k, "Accepted Auth Method: 0x{m:x} ({})", so_auth(m)); } }
+        3 => { cx.gen(&SO_VERSION, Value::U(5)); cx.be(&SO_SUBNEGOTIATION_VERSION, b, 0, 1)?; let n = b.u8(1)? as usize; cx.str(&SO_USERNAME, b, 2, n)?; let p = b.u8(2 + n)? as usize; cx.str(&SO_PASSWORD, b, 3 + n, p)?; }
+        4 => { cx.gen(&SO_VERSION, Value::U(5)); cx.be(&SO_SUBNEGOTIATION_VERSION, b, 0, 1)?; let s = cx.be(&SO_AUTH_STATUS, b, 1, 1)?; if cx.full() { let k = cx.nodes.len() - 1; label!(cx, k, "Status: {s} ({})", if s == 0 { "success" } else { "failure" }); } }
+        5 => { cx.be(&SO_VERSION, b, 0, 1)?; cx.be(&SO_COMMAND, b, 1, 1)?; cx.be(&SO_RESERVED, b, 2, 1)?; so_show(cx, b, 3)?; }
+        6 => { cx.be(&SO_VERSION, b, 0, 1)?; cx.be(&SO_RESULTS5, b, 1, 1)?; cx.be(&SO_RESERVED, b, 2, 1)?; so_show(cx, b, 3)?; }
+        7 => { cx.be(&SO_VERSION, b, 0, 1)?; cx.be(&SO_COMMAND, b, 1, 1)?; cx.be(&SO_PORT, b, 2, 2)?; cx.ip4(&SO_DST, b, 4)?; let (_, e) = cx.cstr(&SO_USERNAME, b, 8)?; if b.d[4..7] == [0; 3] && b.d[7] != 0 { cx.cstr(&SO_V4A_DNS_NAME, b, 8 + e)?; } info_add!(cx, "Connect to server request"); }
+        8 => { cx.be(&SO_VERSION, b, 0, 1)?; cx.be(&SO_RESULTS, b, 1, 1)?; cx.be(&SO_PORT, b, 2, 2)?; cx.ip4(&SO_DST, b, 4)?; info_add!(cx, "Connect Response"); }
+        9 => { cx.gen(&SO_VERSION, Value::U(5)); cx.be(&SO_SUBNEGOTIATION_VERSION, b, 0, 1)?; cx.be(&SO_GSSAPI_COMMAND, b, 1, 1)?; if b.len() >= 4 { let n = cx.be(&SO_GSSAPI_LENGTH, b, 2, 2)? as usize; if n > 0 { cx.bytes(&SO_GSSAPI_DATA, b, 4, n)?; } } }
         _ => { cx.gen(&SO_VERSION, Value::U(v)); if let Some(p) = kv.u(&SO_P) { cx.gen(&SO_DSTPORT, Value::U(p)); if let Some(d) = REG.pick(Kind::Tcp, p as u16, p as u16, b.d).filter(|d| d.proto.name != "socks") { cx.call(d.run, b); return Ok(()); } } cx.data(b); }
     }
     Ok(())

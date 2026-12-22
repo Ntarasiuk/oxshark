@@ -425,10 +425,11 @@ impl V1 {
                 0xa2 => r.name = Some(raw_str(m, bytes, uni)),
                 0x2d => r.name = Some(raw_str(m, bytes, uni)),
                 0x02 | 0x03 | 0x0f => r.name = Some(raw_str(m, bytes + 1, uni)),
-                0xa0 => r.sub = le16(m, 33 + 36)? as u64, 0x32 => { r.sub = w(14)? as u64; }
+                0xa0 => { r.sub = le16(m, 33 + 36)? as u64; let po = le32(m, 33 + 23)? as usize; r.fid = match r.sub { 2 | 4 => le16(m, 33 + 42), 3 | 6 => le16(m, po), _ => None }.unwrap_or(0); }
+                0x32 => { r.sub = w(14)? as u64; if matches!(r.sub, 7 | 8) { r.fid = le16(m, w(10)? as usize).unwrap_or(0); } }
                 0x25 => { r.sub = w(14).unwrap_or(0xffff) as u64; r.fid = w(15).unwrap_or(0); }
                 0x2e | 0x2f | 0x24 => r.fid = w(2)?,
-                0x04 | 0x05 | 0x0a..=0x0d | 0x12..=0x14 | 0x22 | 0x23 | 0x2c | 0x31 => r.fid = w(0)?,
+                0x04 | 0x05 | 0x0a..=0x0d | 0x12..=0x14 | 0x1a | 0x1d | 0x22 | 0x23 | 0x2c | 0x31 => r.fid = w(0)?,
                 _ => {}
             }
             self.names(tid, r.fid, cx);
@@ -650,22 +651,24 @@ fn command<'a>(cx: &mut Cx<'a>, b: Buf<'a>, c: Cmd<'a>) -> R<Option<Buf<'a>>> {
             let par = b.sub(po, pc);
             match kv.u(&X_SUB) {
                 Some(s) if c.cmd == 0x32 => {
-                    let k = cx.gen(&T2CMD, Value::U(s)); let _ = k; info_add!(cx, "; {}", T2CMD.lookup(s).unwrap_or("Unknown")); if dc > 0 { info_add!(cx, ", Data: {dc} of {}", b.le16(word(1))?); }
+                    let k = cx.gen(&T2CMD, Value::U(s)); let _ = k; info_add!(cx, "; {}", T2CMD.lookup(s).unwrap_or("Unknown")); if matches!(s, 7 | 8) { gfid(cx, kv); } if dc > 0 { info_add!(cx, ", Data: {dc} of {}", b.le16(word(1))?); }
                     let o = match s { 1 if par.len() >= 2 => { let v = cx.le(&SID, par, 0, 2)?; info_add!(cx, ", Search ID: {v}"); 2 } 2 => 0, _ => 99 };
+                    if s == 0 && par.len() >= 2 { fid(cx, par, 0, kv)?; }
                     if o < 99 && par.len() >= o + 4 { let v = cx.le(&SCFOUND, par, o, 2)?; info_add!(cx, ", Files found: {v}"); cx.le(&EOS, par, o + 2, 2)?; }
                 }
                 Some(s @ (1 | 0x11..=0x54)) => { let e = b.sub(b.len(), 0); pipe(cx, e, s, "Response", kv.u(&X_FID)); if s == 0x26 { return Ok(Some(b.sub(d0, dc))); } }
                 _ => {}
             }
         }
-        (0x04 | 0x05 | 0x0a | 0x0b | 0x0c | 0x0d | 0x12 | 0x13 | 0x14 | 0x22 | 0x23 | 0x24 | 0x2c | 0x31, true, _) => { gfid(cx, kv); bcc(cx); }
+        (0x04 | 0x05 | 0x0a | 0x0b | 0x0c | 0x0d | 0x12 | 0x13 | 0x14 | 0x1d | 0x22 | 0x23 | 0x24 | 0x2c | 0x31, true, _) => { gfid(cx, kv); bcc(cx); }
+        (0x1a | 0x1d, false, _) if c.wct >= 8 => { fid(cx, b, w, kv)?; bcc(cx); }
         (0xa0, false, _) if c.wct >= 19 => {
             cx.be(&MSC, b, w, 1)?; cx.bytes(&S_RSVD, b, w + 1, 2)?;
             for (i, f) in [&TPC, &TDC, &MPC, &MDC].into_iter().enumerate() { cx.le(f, b, w + 3 + i * 4, 4)?; }
             let (pc, po, dc) = (cx.le(&PC, b, w + 19, 4)? as usize, cx.le(&PO, b, w + 23, 4)? as usize, cx.le(&DC, b, w + 27, 4)?); cx.le(&DOFF, b, w + 31, 4)?; cx.be(&SC, b, w + 35, 1)?;
             let f = cx.le(&NTFN, b, w + 36, 2)?; bcc(cx);
             info_add!(cx, "; {}", NTFN.lookup(f).unwrap_or("Unknown")); let _ = dc;
-            let p = b.sub(po, pc);
+            let p = b.sub(po, pc); match f { 2 | 4 if c.wct >= 23 => { fid(cx, b, w + 42, kv)?; } 3 | 6 if p.len() >= 2 => { fid(cx, p, 0, kv)?; } _ => {} }
             if f == 1 && p.len() >= 53 {
                 cx.le(&CRFLAGS, p, 0, 4)?; cx.le(&RFID, p, 4, 4)?; access_mask(cx, p, 8)?; cx.le(&ALLOC64, p, 12, 8)?; cx.le(&FATTR, p, 20, 4)?; share_access(cx, p, 24)?; cx.le(&DISP, p, 28, 4)?; create_options(cx, p, 32)?; cx.le(&FNLEN, p, 44, 4)?; cx.le(&IMPERS, p, 48, 4)?; cx.be(&SECFL, p, 52, 1)?;
                 sstr(cx, &FILE, b.sub(0, po + pc), po + 53, uni)?;
@@ -673,7 +676,7 @@ fn command<'a>(cx: &mut Cx<'a>, b: Buf<'a>, c: Cmd<'a>) -> R<Option<Buf<'a>>> {
         }
         (0xa0, true, _) if c.wct >= 18 => {
             cx.bytes(&S_RSVD, b, w, 3)?; cx.le(&TPC, b, w + 3, 4)?; cx.le(&TDC, b, w + 7, 4)?; cx.le(&PC, b, w + 11, 4)?; cx.le(&PO, b, w + 15, 4)?; cx.le(&PD, b, w + 19, 4)?; cx.le(&DC, b, w + 23, 4)?; cx.le(&DOFF, b, w + 27, 4)?; cx.le(&DD, b, w + 31, 4)?; cx.be(&SC, b, w + 35, 1)?; bcc(cx);
-            if let Some(f) = kv.u(&X_SUB).filter(|f| *f < 0xffff) { cx.gen(&NTFN, Value::U(f)); info_add!(cx, ", {}", NTFN.lookup(f).unwrap_or("Unknown")); }
+            if let Some(f) = kv.u(&X_SUB).filter(|f| *f < 0xffff) { cx.gen(&NTFN, Value::U(f)); info_add!(cx, ", {}", NTFN.lookup(f).unwrap_or("Unknown")); if f != 1 { gfid(cx, kv); } }
         }
         _ => bcc(cx),
     }

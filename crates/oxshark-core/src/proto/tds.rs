@@ -388,12 +388,18 @@ static TD_BODY: Field = bytes("tds.x.body", "");
 static TD_VER: Field = uint("tds.x.version", "");
 
 pub static MODULE: Module = Module { fields: FIELDS, dissectors: &[
-    Dissector::new(&TD, tds).on(&[On(Tcp, 1433), On(Tcp, 2433), HeurTcp]).heur(is_tds).decoder(|| Box::new(Tds::default())),
+    Dissector::new(&TD, tds).on(&[On(Tcp, 1433), On(Tcp, 2433)]).heur(is_tds).decoder(|| Box::new(Tds::default())),
+    // Elsewhere only a login or pre-login that starts the connection counts.
+    Dissector::new(&TD, tds).on(&[HeurTcp]).heur(is_tds_login).decoder(|| Box::new(Tds::default())),
     Dissector::new(&TN, tns).on(&[On(Tcp, 1521)]).heur(|d| d.len() < 8 || matches!(d[4], 1..=19) && tns_len(d) >= 8).frame(tns_frame),
-    Dissector::new(&TN, tns).on(&[HeurTcp]).heur(is_tns).frame(tns_frame),
+    Dissector::new(&TN, tns).on(&[HeurTcp]).heur(is_tns_connect).frame(tns_frame),
 ] };
 
 // ---- TDS ----
+fn is_tds_login(d: &[u8]) -> bool {
+    let Some(n) = be16(d, 2).map(|n| n as usize) else { return false }; if d.len() < 14 || d[1] > 1 || n < 14 || d.len() > n || d[4..6] != [0; 2] || d[7] != 0 { return false; }
+    match d[0] { 0x12 => d[8] == 0 && be16(d, 9).is_some_and(|o| o >= 11 && o % 5 == 1 && 8 + o as usize <= n) && d[11..13] == [0, 6], 0x10 => le32(d, 8).is_some_and(|l| l as usize == n - 8 || n == 4096 && l > 4088) && d.len() > 16 && matches!(le32(d, 12), Some(0x7000_0000..=0x7500_0000)), _ => false }
+}
 fn is_tds(d: &[u8]) -> bool {
     if Tls::is(d) || d[0] == 0x53 && d.len() >= 16 && le32(d, 4).is_some_and(|n| (16..1 << 20).contains(&n)) && matches!(d[1], 1 | 2 | 4 | 8) { return d.len() >= 8; }
     d.len() >= 8 && matches!(d[0], 1..=8 | 14..=18) && d[1] < 0x20 && d[7] == 0 && be16(d, 2).is_some_and(|n| (8..=32768).contains(&n) && (d.len() <= n as usize || d[n as usize..].len() < 8 || matches!(d[n as usize], 1..=18))) && be16(d, 4).is_some()
@@ -463,7 +469,7 @@ fn prelogin<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
 }
 fn login7<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     text!(cx, b, 0, b.len(), "TDS7 Login Packet"); cx.open(); text!(cx, b, 0, 36, "Login Packet Header"); cx.open();
-    cx.le(&TD_7LOGIN_TOTAL_LEN, b, 0, 4)?; cx.le(&TD_7LOGIN_VERSION, b, 4, 4)?; cx.le(&TD_7LOGIN_PACKET_SIZE, b, 8, 4)?; cx.le(&TD_7LOGIN_CLIENT_VERSION, b, 12, 4)?;
+    cx.le(&TD_7LOGIN_TOTAL_LEN, b, 0, 4)?; cx.le(&TD_7LOGIN_VERSION, b, 4, 4)?; cx.le(&TD_7LOGIN_PACKET_SIZE, b, 8, 4)?; cx.be(&TD_7LOGIN_CLIENT_VERSION, b, 12, 4)?;
     if cx.full() { let k = cx.nodes.len() - 1; let v = b.bytes(12, 4)?; label!(cx, k, "Client version: {}.{}.{}", v[3], v[2], u16::from_le_bytes([v[0], v[1]])); }
     cx.le(&TD_7LOGIN_CLIENT_PID, b, 16, 4)?; cx.le(&TD_7LOGIN_CONNECTION_ID, b, 20, 4)?;
     cx.be(&TD_7LOGIN_OPTION_FLAGS1, b, 24, 1)?; cx.be(&TD_7LOGIN_OPTION_FLAGS2, b, 25, 1)?; cx.be(&TD_7LOGIN_SQL_TYPE_FLAGS, b, 26, 1)?; cx.be(&TD_7LOGIN_RESERVED_FLAGS, b, 27, 1)?; cx.le(&TD_7LOGIN_TIME_ZONE, b, 28, 4)?; cx.le(&TD_7LOGIN_COLLATION, b, 32, 4)?; cx.close();
@@ -629,7 +635,7 @@ fn tokens<'a>(cx: &mut Cx<'a>, b: Buf<'a>, ver: u32) -> R {
                 let k = tok!(TD_COLMETADATA); let n = cx.le(&TD_COLMETADATA_COLUMNS, b, o + 1, 2)? as usize; o += 3; if n != 0xffff { cols.clear(); }
                 for i in 0..if n == 0xffff { 0 } else { n } {
                     let s = o; let c = cx.add(&TD_COLMETADATA_FIELD, b, o, 1, Value::None); label!(cx, c, "Column {}", i + 1); cx.open(); let w = if v72 { 4 } else { 2 }; cx.le(&TD_COLMETADATA_USERTYPE, b, o, w)?; o += w;
-                    cx.le(&TD_COLMETADATA_RESULTS_TOKEN_FLAGS, b, o, 2)?; cx.open(); for (f, m, v) in [(&TD_COLMETADATA_FLAGS_NULLABLE, 0x8000u64, 0u32), (&TD_COLMETADATA_FLAGS_CASESEN, 0x4000, 0), (&TD_COLMETADATA_FLAGS_UPDATEABLE, 0x3000, 0), (&TD_COLMETADATA_FLAGS_IDENTITY, 0x800, 0), (&TD_COLMETADATA_FLAGS_COMPUTED, 0x400, 0x7100_0000), (&TD_COLMETADATA_FLAGS_FIXEDLENCLRTYPE, 0x80, 0x7200_0000), (&TD_COLMETADATA_FLAGS_SPARSECOLUMNSET, 0x20, 0x7300_0000), (&TD_COLMETADATA_FLAGS_ENCRYPTED, 0x10, 0x7400_0000), (&TD_COLMETADATA_FLAGS_HIDDEN, 4, 0x7200_0000), (&TD_COLMETADATA_FLAGS_KEY, 2, 0x7200_0000), (&TD_COLMETADATA_FLAGS_NULLABLEUNKNOWN, 1, 0x7200_0000)] { if ver >= v { cx.bits_le(f, b, o, 2, m)?; } } cx.close(); o += 2;
+                    cx.le(&TD_COLMETADATA_RESULTS_TOKEN_FLAGS, b, o, 2)?; cx.open(); for (f, m, v) in [(&TD_COLMETADATA_FLAGS_NULLABLE, 0x1, 0u32), (&TD_COLMETADATA_FLAGS_CASESEN, 0x2, 0), (&TD_COLMETADATA_FLAGS_UPDATEABLE, 0xc, 0), (&TD_COLMETADATA_FLAGS_IDENTITY, 0x10, 0), (&TD_COLMETADATA_FLAGS_COMPUTED, 0x20, 0x7100_0000), (&TD_COLMETADATA_FLAGS_FIXEDLENCLRTYPE, 0x100, 0x7200_0000), (&TD_COLMETADATA_FLAGS_SPARSECOLUMNSET, 0x400, 0x7300_0000), (&TD_COLMETADATA_FLAGS_ENCRYPTED, 0x800, 0x7400_0000), (&TD_COLMETADATA_FLAGS_HIDDEN, 0x2000, 0x7200_0000), (&TD_COLMETADATA_FLAGS_KEY, 0x4000, 0x7200_0000), (&TD_COLMETADATA_FLAGS_NULLABLEUNKNOWN, 0x8000, 0x7200_0000)] { if ver >= v { cx.bits_le(f, b, o, 2, m)?; } } cx.close(); o += 2;
                     let t = cx.be(&TD_COLMETADATA_RESULTS_TOKEN_TYPE, b, o, 1)? as u8; let (ty, p) = type_info(cx, b, o, ver, true)?; o = p; cols.push(ty);
                     if matches!(t, 0x22 | 0x23 | 0x63) { let parts = if v72 { let n = cx.be(&TD_COLMETADATA_TABLE_NAME_PARTS, b, o, 1)?; o += 1; n } else { 1 }; for _ in 0..parts { o = vstr(cx, &TD_COLMETADATA_TABLE_NAME_LENGTH, &TD_COLMETADATA_TABLE_NAME, b, o, 2, false)?.1; } }
                     o = vstr(cx, &TD_COLMETADATA_COLNAME_LENGTH, &TD_COLMETADATA_COLNAME, b, o, 1, false)?.1; cx.close(); cx.set_len(c, o - s);
@@ -651,7 +657,8 @@ fn tokens<'a>(cx: &mut Cx<'a>, b: Buf<'a>, ver: u32) -> R {
 // ---- TNS ----
 fn tns_frame(d: &[u8]) -> Frame { fixed(d, 8, |d| Some(tns_len(d)).filter(|n| (8..1 << 24).contains(n))) }
 fn tns_len(d: &[u8]) -> usize { match be16(d, 0) { Some(0) => be32(d, 0).unwrap_or(0) as usize, Some(n) => n as usize, None => 0 } }
-fn is_tns(d: &[u8]) -> bool { d.len() >= 8 && matches!(d[4], 1..=19) && (d[4] != 8 && d[4] != 10) && d[6] == 0 && d[7] == 0 && { let n = tns_len(d); n >= 8 && n < 1 << 22 && (d[4] != 1 || n >= 34 && d.len() >= 10 && (200..400).contains(&be16(d, 8).unwrap_or(0))) && (d[4] == 1 || d[0] != 0 || d[2] | d[3] != 0) } }
+/// A connect packet with sane protocol versions.
+fn is_tns_connect(d: &[u8]) -> bool { d.len() >= 34 && d[4] == 1 && d[2..4] == [0; 2] && d[6..8] == [0; 2] && be16(d, 0).is_some_and(|n| n >= 34 && d.len() <= n as usize) && be16(d, 8).zip(be16(d, 10)).is_some_and(|(v, c)| (300..=330).contains(&v) && (100..=v).contains(&c)) }
 fn tns<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     cx.layer(&TN, b, b.len()); let rq = cx.stream.map_or(true, |s| if cx.dir == 0 { s.a.1 != 1521 } else { s.b.1 != 1521 && s.a.1 == 1521 });
     let n = cx.gen(if rq { &TN_REQUEST } else { &TN_RESPONSE }, Value::B(true)); cx.hide(n); let wide = b.be16(0)? == 0; if wide { cx.be(&TN_LENGTH, b, 0, 4)?; } else { cx.be(&TN_LENGTH, b, 0, 2)?; cx.be(&TN_PACKET_CHECKSUM, b, 2, 2)?; }
@@ -699,6 +706,6 @@ fn tns<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn heuristics() { assert!(is_tds(&[0x12, 1, 0, 9, 0, 0, 1, 0, 0xff])); assert!(!is_tds(b"GET / HTTP/1.1")); assert!(!is_tns(&[0; 16])); assert!(is_tns(&[0, 11, 0, 0, 12, 0, 0, 0, 1, 0, 2])); }
+    #[test] fn heuristics() { assert!(is_tds(&[0x12, 1, 0, 9, 0, 0, 1, 0, 0xff][..])); assert!(!is_tds_login(&[3, 0, 0, 22, 17, 0, 0, 0, 1, 0, 0xc0, 1, 13, 0xc1])); assert!(!is_tds(b"GET / HTTP/1.1")); assert!(!is_tns_connect(&[0; 40])); let mut c = [0u8; 40]; c[1] = 40; c[4] = 1; c[8..12].copy_from_slice(&[1, 57, 1, 44]); assert!(is_tns_connect(&c)); }
     #[test] fn loginack() { assert_eq!(login_version(&[0xe3, 1, 0, 9, 0xad, 5, 0, 1, 0x74, 0, 0, 4]), Some(0x7400_0004)); assert_eq!(login_version(&[0xe3]), None); }
 }
