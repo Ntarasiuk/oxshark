@@ -207,7 +207,7 @@ impl FieldOut {
     fn write(&self, st: &mut String, cx: &Cx) {
         for (i, g) in self.groups.iter().enumerate() {
             if i > 0 { st.push_str(&self.sep); }
-            let mut it = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| if n.val.is_none() { n.field.label.to_string() } else { field::escape(&n.val.show(n.field)) });
+            let mut it = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| match n.val { Value::None => n.field.label.to_string(), Value::Y([]) => "<MISSING>".into(), Value::S(s) => field::escape(&s.replace('\\', "\\\\")), v => field::escape(&v.show(n.field)) });
             let v = match self.occ { 'f' => it.next().unwrap_or_default(), 'l' => it.last().unwrap_or_default(), _ => it.collect::<Vec<_>>().join(&self.agg) };
             match self.quote { Some(q) if !v.is_empty() => { st.push(q); st.push_str(&v); st.push(q); } _ => st.push_str(&v) }
         }

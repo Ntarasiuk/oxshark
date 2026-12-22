@@ -189,19 +189,20 @@ pub fn import(file: &Path, out: &Path, link: u16, udp: Option<&str>) -> Result<(
     let mut pk: Vec<Vec<u8>> = vec![];
     for l in text.lines() {
         let Some((off, rest)) = l.trim_start().split_once(|c: char| c == ' ' || c == ':' || c == '\t') else { continue };
-        let Ok(off) = usize::from_str_radix(off, 16) else { continue };
+        let (true, Ok(off)) = (off.len() > 2, usize::from_str_radix(off, 16)) else { continue };
+        // A wide gap starts the ASCII column; a double space after eight bytes is only a separator.
+        let (mut row, mut gap) = (vec![], 0);
+        for w in rest.split(' ') {
+            if w.is_empty() { gap += 1; continue; }
+            if !row.is_empty() && gap > (row.len() == 8) as usize || row.len() == 16 { break; }
+            match (w.len(), u8::from_str_radix(w, 16)) { (2, Ok(b)) => row.push(b), _ => break }
+            gap = 0;
+        }
+        if row.is_empty() { continue; }
         if off == 0 { pk.push(vec![]); }
         let Some(p) = pk.last_mut() else { continue };
         if off > p.len() { bail!("packet {}: bytes are missing before offset {off:x}", pk.len()); }
-        p.truncate(off);
-        // A wide gap starts the ASCII column; a double space after eight bytes is only a separator.
-        let (mut n, mut gap) = (0, 0);
-        for w in rest.split(' ') {
-            if w.is_empty() { gap += 1; continue; }
-            if n > 0 && gap > (n == 8) as usize || n == 16 { break; }
-            match (w.len(), u8::from_str_radix(w, 16)) { (2, Ok(b)) => p.push(b), _ => break }
-            n += 1; gap = 0;
-        }
+        p.truncate(off); p.extend(row);
     }
     pk.retain(|p| !p.is_empty());
     if pk.is_empty() { bail!("no packets found: each line needs a hex offset followed by hex bytes"); }
