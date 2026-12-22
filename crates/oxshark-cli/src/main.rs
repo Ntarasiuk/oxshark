@@ -14,7 +14,11 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 enum Engine {
     /// Native, handing over to Wireshark's tools only for fields or taps oxshark lacks.
     Auto,
+    /// Only the native engine.
     Native,
+    /// Native, with every packet it cannot fully decode filled in by an installed Wireshark.
+    Both,
+    /// Run the same command with tshark.
     Wireshark,
 }
 
@@ -234,7 +238,7 @@ impl FieldOut {
 }
 
 /// Everything about printing packets, shared by file reading and live capture.
-struct Printer { fields: Option<FieldOut>, fmt: Fmt, hex: bool, time: TimeFmt, only: Vec<String>, names: Option<names::Names>, first: bool }
+struct Printer { fields: Option<FieldOut>, fmt: Fmt, hex: bool, time: TimeFmt, only: Vec<String>, names: Option<names::Names>, first: bool, /** Trees decoded by Wireshark. */ trees: std::collections::HashMap<u32, String> }
 impl Printer {
     fn emit(&mut self, t: &Tables, ids: &[u32], out: &mut impl Write) -> Result<()> {
         let mode = self.fields.as_ref().map_or(self.fmt.mode(), FieldOut::mode);
@@ -242,6 +246,7 @@ impl Printer {
         for ch in ids.chunks(1 << 14) {
             let head = if self.first { ch.first().copied() } else { None };
             for part in t.scan(ch, mode, want.as_deref(), false, String::new, |st: &mut String, cx| {
+                if let (None, Some(x)) = (&self.fields, self.trees.get(&cx.pkt)) { st.push_str(x); return; }
                 if let Some(f) = &self.fields { f.write(st, t, cx); return; }
                 if !self.only.is_empty() {
                     let mut open = false;
@@ -251,7 +256,7 @@ impl Printer {
                     }
                     st.push('\n'); return;
                 }
-                if let (Some(n), Fmt::Summary) = (&self.names, self.fmt) { *st += &format!("{:5} {:>11} {} → {} {} {} {}\n", cx.pkt + 1, fmt_time(t, cx.pkt, self.time), n.host(cx.src), n.host(cx.dst), cx.protocol, t.lens(cx.pkt).1, field::escape(&cx.info)); }
+                if let (Some(n), Fmt::Summary) = (&self.names, self.fmt) { *st += &format!("{:5} {:>10} {:>12} → {:<12} {} {} {}\n", cx.pkt + 1, fmt_time(t, cx.pkt, self.time), n.host(cx.src), n.host(cx.dst), cx.protocol, t.lens(cx.pkt).1, field::escape(&cx.info)); }
                 else { export::write(st, t, cx, self.fmt, self.time, Some(cx.pkt) == head); }
                 if self.hex { export::write(st, t, cx, Fmt::Hex, self.time, true); }
             }) { out.write_all(part.as_bytes())?; }
@@ -259,6 +264,25 @@ impl Printer {
         }
         Ok(())
     }
+}
+
+/// Has Wireshark decode the packets the native engine left partly undecoded.
+fn fill_in(s: &mut Session, ids: &[u32], path: &Path, pr: &mut Printer) -> Result<()> {
+    if path.as_os_str() == "-" { bail!("--engine both needs a file, not a pipe"); }
+    let todo: Vec<u32> = s.t.scan(ids, Mode::Columns, None, false, Vec::new, |v: &mut Vec<u32>, cx| if cx.partial() { v.push(cx.pkt); }).concat();
+    if todo.is_empty() { return Ok(()); }
+    let mut w = compat::Sharkd::open(path, s.t.prefs.keylog.as_deref())?;
+    if pr.fields.is_none() && pr.fmt == Fmt::Tree && pr.only.is_empty() {
+        for i in todo {
+            let mut o = String::new();
+            for n in w.view(i)?.items { o += &format!("{:d$}{}\n", "", n.label, d = n.depth as usize * 4); }
+            o.push('\n'); pr.trees.insert(i, o);
+        }
+        return Ok(());
+    }
+    let mut known: std::collections::HashMap<String, &'static str> = Default::default();
+    for (i, p, x) in w.rows(&todo)? { let p = *known.entry(p).or_insert_with_key(|p| p.clone().leak()); s.t.rows.insert(i, (p, x)); }
+    Ok(())
 }
 
 fn run() -> Result<()> {
@@ -278,7 +302,7 @@ fn run() -> Result<()> {
     let time = match a.time.as_str() { "r" => TimeFmt::Relative, "a" => TimeFmt::Absolute, "ad" => TimeFmt::AbsoluteDate, "u" => TimeFmt::Utc, "ud" => TimeFmt::UtcDate, "e" => TimeFmt::Epoch, "d" => TimeFmt::Delta, x => bail!("unknown time format {x}") };
     let fields = if a.format.as_deref() == Some("fields") { match FieldOut::new(&a, time) { Ok(f) => Some(f), Err(e) => return hand_over(&a, &e) } } else { None };
     let fmt = match a.format.as_deref() { None | Some("text") if a.verbose => Fmt::Tree, None | Some("fields") => Fmt::Summary, Some(f) => Fmt::parse(f).with_context(|| format!("unknown output format {f}"))? };
-    let mut pr = Printer { fields, fmt, hex: a.hex, time, only: a.only.iter().flat_map(|o| o.split(',').map(str::to_string)).collect(), names: a.resolve.is_some().then(names::Names::load), first: true };
+    let mut pr = Printer { fields, fmt, hex: a.hex, time, only: a.only.iter().flat_map(|o| o.split(',').map(str::to_string)).collect(), names: a.resolve.is_some().then(names::Names::load), first: true, trees: Default::default() };
 
     let live = !a.iface.is_empty() || (a.read.is_none() && a.file.is_none());
     let text = [&a.read_filter, &a.filter].into_iter().flatten().map(|f| format!("({f})")).collect::<Vec<_>>().join(" && ");
@@ -286,7 +310,7 @@ fn run() -> Result<()> {
     if live { return tools::live(&a, prefs(&a)?, filter.unwrap(), &mut pr); }
 
     let path = a.read.clone().or(a.file.clone()).unwrap();
-    let s = Session::load(&path, prefs(&a)?)?;
+    let mut s = Session::load(&path, prefs(&a)?)?;
     let t = &s.t;
     let mut ids = t.all();
     match filter {
@@ -294,11 +318,13 @@ fn run() -> Result<()> {
         Ok(None) => {}
         // Not a native field: ask Wireshark which packets match, then carry on natively.
         Err(e) => match (a.engine, path.as_os_str() == "-") {
-            (Engine::Auto, false) if compat::Sharkd::available() => { ids = compat::Sharkd::open(&path, t.prefs.keylog.as_deref())?.filter(&text).map_err(|_| e)?; }
+            (Engine::Auto | Engine::Both, false) if compat::Sharkd::available() => { ids = compat::Sharkd::open(&path, t.prefs.keylog.as_deref())?.filter(&text).map_err(|_| e)?; }
             _ => return Err(e.into()),
         },
     }
     if let Some(c) = a.count { ids.truncate(c); }
+    if a.engine == Engine::Both { fill_in(&mut s, &ids, &path, &mut pr)?; }
+    let t = &s.t;
     if let Some(n) = &mut pr.names { n.learn(t, &t.all()); }
     let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
     for o in &a.export_objects {

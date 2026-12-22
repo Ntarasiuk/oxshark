@@ -28,7 +28,7 @@ impl Sharkd {
         let mut child = Command::new(bin).arg("-").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let out = BufReader::new(child.stdout.take().unwrap());
         let mut s = Sharkd { child, out, id: 0, version: String::new(), cols: (0, 0) };
-let i = s.call("info", json!({}))?;
+        let i = s.call("info", json!({}))?;
         s.version = i["version"].as_str().unwrap_or("").to_string();
         let col = |f: &str| i["columns"].as_array().and_then(|c| c.iter().position(|x| x["format"] == f)).unwrap_or(0) as u64;
         s.cols = (col("%p"), col("%i"));
@@ -67,6 +67,17 @@ let i = s.call("info", json!({}))?;
         let r = self.call("frames", p)?;
         let g = |x: &J, i: usize| x["c"][i].as_str().unwrap_or("").to_string();
         Ok(r.as_array().into_iter().flatten().map(|x| (g(x, 0), g(x, 1))).collect())
+    }
+    /// [`Sharkd::summaries`] for scattered packets, given in ascending order.
+    pub fn rows(&mut self, ids: &[u32]) -> Result<Vec<(u32, String, String)>> {
+        let mut o = Vec::with_capacity(ids.len());
+        // Fetching a few unwanted rows is cheaper than another round trip.
+        for run in ids.chunk_by(|a, b| b - a < 16) {
+            let v = self.summaries(run[0], run[run.len() - 1] - run[0] + 1)?;
+            let mut v: Vec<_> = v.into_iter().map(Some).collect();
+            for &i in run { if let Some((p, x)) = v.get_mut((i - run[0]) as usize).and_then(Option::take) { o.push((i, p, x)); } }
+        }
+        Ok(o)
     }
     pub fn view(&mut self, i: u32) -> Result<PacketView> {
         let r = self.call("frame", json!({"frame": i + 1, "proto": true, "bytes": true}))?;

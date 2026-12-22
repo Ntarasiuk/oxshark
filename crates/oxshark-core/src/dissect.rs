@@ -400,6 +400,8 @@ impl<'a> Cx<'a> {
         }
         self.depth = d; self.layer_no = l;
     }
+    /// Whether some payload was left undecoded, so that Wireshark may know more.
+    pub fn partial(&self) -> bool { matches!(self.protocol, "" | "DCERPC" | "SCTP" | "Exported PDU") || self.layers.iter().any(|l| l.name == "data") }
     /// Bytes a node covers.
     pub fn bytes_of(&self, n: &Node<'a>) -> &'a [u8] { self.sources.get(n.src as usize).and_then(|s| s.1.get(n.off as usize..n.off as usize + n.len as usize)).unwrap_or(&[]) }
     pub fn data(&mut self, b: Buf<'a>) {

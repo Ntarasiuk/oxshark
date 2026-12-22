@@ -43,6 +43,8 @@ pub struct Tables {
     pub frag_in: HashMap<u32, u32>,
     /// Ping request <-> reply, both ways.
     pub echo: HashMap<u32, u32>,
+    /// Protocol and Info supplied by another engine.
+    pub rows: HashMap<u32, (&'static str, String)>,
     /// Transport payloads that do not sit contiguously in the frame.
     pub owned: HashMap<u32, Arc<[u8]>>,
     pub names: HashMap<Addr, String>,
@@ -94,6 +96,7 @@ impl Tables {
         let d = self.frame(i);
         cx.sources.push(("Frame", d));
         crate::proto::frame::dissect(cx, Buf::new(d));
+        if !self.rows.is_empty() && cx.wants_info() { if let Some((p, x)) = self.rows.get(&i) { cx.protocol = p; cx.info.clone_from(x); } }
     }
     /// Runs `f` on one fully dissected packet.
     pub fn with<T>(&self, i: u32, mode: Mode, f: impl FnOnce(&Cx) -> T) -> T {

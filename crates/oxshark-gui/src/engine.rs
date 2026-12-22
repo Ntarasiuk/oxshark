@@ -127,11 +127,7 @@ impl Deep {
                     let d = s.as_mut().unwrap();
                     let r = match a {
                         Ask::View(i) => d.view(i).map(|v| Reply::View(i, Box::new(v))),
-                        Ask::Rows(ids) => (|| {
-                            let mut o = vec![];
-                            for run in ids.chunk_by(|a, b| a + 1 == *b) { o.extend(d.summaries(run[0], run.len() as u32)?.into_iter().zip(run).map(|((p, i), id)| (*id, p, i))); }
-                            Ok(Reply::Rows(o))
-                        })(),
+                        Ask::Rows(ids) => d.rows(&ids).map(Reply::Rows),
                         Ask::Filter(f) => { let r = d.filter(&f).map_err(|e| e.to_string()); Ok(Reply::Filter(f, r)) }
                         Ask::Tap(t, f) => d.tap(&t, &f).map(|v| Reply::Tap(Box::new(v))),
                         Ask::Taps => d.taps().map(Reply::Taps),

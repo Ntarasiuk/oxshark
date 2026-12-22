@@ -22,7 +22,7 @@ impl App {
     fn row(&self, t: &Tables, i: u32) -> Row {
         let cols = &self.set.columns;
         let mut cells = vec![String::new(); cols.len()];
-        let partial = t.with(i, Mode::Columns, |cx| cx.layers.last().is_some_and(|l| l.name == "data"));
+        let partial = t.with(i, Mode::Columns, |cx| cx.partial());
         let deep = self.list.deep.get(&i).cloned().flatten().filter(|_| partial);
         t.with(i, Mode::Columns, |cx| for (c, o) in cols.iter().zip(&mut cells) {
             *o = match c.field.as_str() {

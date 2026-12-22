@@ -23,11 +23,14 @@ pub enum TimeFmt { #[default] Relative, Absolute, AbsoluteDate, Utc, UtcDate, Ep
 pub fn fmt_time(t: &Tables, i: u32, f: TimeFmt) -> String {
     let ts = t.pkts[i as usize].ts;
     if t.pkts[i as usize].iface == crate::capture::CUSTOM { return String::new(); }
+    // As many digits as the capture recorded.
+    let p = t.side.ifaces.get(t.pkts[i as usize].iface as usize).map_or(6, |f| if f.tsres.per_sec > 1_000_000 { 9 } else { 6 });
+    let secs = |v: i64| { let a = v.unsigned_abs(); let s = if v < 0 { "-" } else { "" }; if p == 9 { format!("{s}{}.{:09}", a / 1_000_000_000, a % 1_000_000_000) } else { format!("{s}{}.{:06}", a / 1_000_000_000, a % 1_000_000_000 / 1000) } };
     let local = |f: &str| chrono::DateTime::from_timestamp_nanos(ts).with_timezone(&chrono::Local).format(f).to_string();
     match f {
-        TimeFmt::Relative => format!("{:.6}", (ts - t.first_ts()) as f64 / 1e9), TimeFmt::Delta => format!("{:.6}", if i > 0 { (ts - t.pkts[i as usize - 1].ts) as f64 / 1e9 } else { 0.0 }),
-        TimeFmt::Absolute => local("%H:%M:%S%.6f"), TimeFmt::AbsoluteDate => local("%Y-%m-%d %H:%M:%S%.6f"),
-        TimeFmt::Utc => fmt_time_utc(ts)[11..26].into(), TimeFmt::UtcDate => fmt_time_utc(ts)[..26].replace('T', " "), TimeFmt::Epoch => fmt_dur(ts),
+        TimeFmt::Relative => secs(ts - t.first_ts()), TimeFmt::Delta => secs(if i > 0 { ts - t.pkts[i as usize - 1].ts } else { 0 }),
+        TimeFmt::Absolute => local(if p == 9 { "%H:%M:%S%.9f" } else { "%H:%M:%S%.6f" }), TimeFmt::AbsoluteDate => local(if p == 9 { "%Y-%m-%d %H:%M:%S%.9f" } else { "%Y-%m-%d %H:%M:%S%.6f" }),
+        TimeFmt::Utc => fmt_time_utc(ts)[11..20 + p].into(), TimeFmt::UtcDate => fmt_time_utc(ts)[..20 + p].replace('T', " "), TimeFmt::Epoch => fmt_dur(ts),
     }
 }
 pub fn jstr(o: &mut String, s: &str) {
@@ -43,7 +46,7 @@ pub fn write(o: &mut String, t: &Tables, cx: &Cx, f: Fmt, tf: TimeFmt, first: bo
     let i = cx.pkt;
     let row = || [(i + 1).to_string(), fmt_time(t, i, tf), cx.src.to_string(), cx.dst.to_string(), cx.protocol.to_string(), t.lens(i).1.to_string(), cx.info.clone()];
     match f {
-        Fmt::Summary => { let _ = writeln!(o, "{:5} {:>11} {:>12} → {:<12} {} {} {}", i + 1, fmt_time(t, i, tf), cx.src, cx.dst, cx.protocol, t.lens(i).1, escape(&cx.info)); }
+        Fmt::Summary => { let _ = writeln!(o, "{:5} {:>10} {:>12} → {:<12} {} {} {}", i + 1, fmt_time(t, i, tf), cx.src, cx.dst, cx.protocol, t.lens(i).1, escape(&cx.info)); }
         Fmt::Tabs => { let _ = writeln!(o, "{}", row().iter().map(|s| escape(s)).collect::<Vec<_>>().join("\t")); }
         Fmt::Csv => { let _ = writeln!(o, "{}", row().iter().map(|s| format!("\"{}\"", escape(s).replace('"', "\"\""))).collect::<Vec<_>>().join(",")); }
         Fmt::Psml => { o.push_str("<packet>\n"); for s in row() { let _ = writeln!(o, "<section>{}</section>", xml(&s)); } o.push_str("</packet>\n\n"); }
