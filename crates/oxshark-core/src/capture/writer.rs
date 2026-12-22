@@ -1,6 +1,6 @@
 //! pcap and pcapng writers.
 use super::Iface;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use std::io::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,4 +97,24 @@ pub fn create(path: &std::path::Path) -> Result<Box<dyn Write>> {
         Some("zst") => Box::new(zstd::stream::write::Encoder::new(f, 3)?.auto_finish()),
         _ => Box::new(f),
     })
+}
+
+/// Writes `ids` of an open capture to `path`; the format follows the extension unless given.
+pub fn save(t: &crate::Tables, ids: &[u32], path: &std::path::Path, f: Option<Format>) -> Result<()> {
+    let mut w = Writer::new(create(path)?, f.unwrap_or_else(|| Format::from_path(path)), &t.side.ifaces)?;
+    for &i in ids { let m = &t.pkts[i as usize]; w.packet(m.ts, m.iface, m.len, t.frame(i), t.side.comments.get(&i).map_or(&[], |c| c))?; }
+    w.flush()
+}
+/// Merges captures by time (or end to end with `append`). Returns the packet count.
+pub fn merge(out: &std::path::Path, files: &[std::path::PathBuf], append: bool) -> Result<usize> {
+    if files.is_empty() { bail!("give files to merge"); }
+    let s: Vec<crate::Session> = files.iter().map(|f| crate::Session::load(f, Default::default()).with_context(|| f.display().to_string())).collect::<Result<_>>()?;
+    let (mut ifaces, mut base) = (vec![], vec![]);
+    for x in &s { base.push(ifaces.len() as u16); ifaces.extend(x.t.side.ifaces.iter().cloned()); }
+    let mut all: Vec<(i64, usize, u32)> = s.iter().enumerate().flat_map(|(k, x)| x.t.pkts.iter().enumerate().map(move |(i, m)| (m.ts, k, i as u32))).collect();
+    if !append { all.sort_by_key(|x| x.0); }
+    let mut w = Writer::new(create(out)?, Format::from_path(out), &ifaces)?;
+    for (ts, k, i) in &all { let t = &s[*k].t; let m = &t.pkts[*i as usize]; w.packet(*ts, base[*k] + m.iface, m.len, t.frame(*i), t.side.comments.get(i).map_or(&[], |c| c))?; }
+    w.flush()?;
+    Ok(all.len())
 }

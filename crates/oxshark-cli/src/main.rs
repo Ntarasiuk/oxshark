@@ -1,52 +1,140 @@
-//! `oxshark`: tshark-style command line on top of the oxshark engine.
+//! `oxshark`: capture, filter and analyse packets from the terminal. Options follow tshark.
+mod stats;
+mod tools;
 use anyhow::{bail, Context, Result};
-use clap::Parser;
-use oxshark_core::{field::Field, *};
+use clap::{Parser, Subcommand, ValueEnum};
+use oxshark_core::{export::*, field::Field, *};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Engine {
+    /// Native, handing over to Wireshark's tools only for fields or taps oxshark lacks.
+    Auto,
+    Native,
+    Wireshark,
+}
+
 #[derive(Parser)]
-#[command(version, about = "A fast, Wireshark-compatible packet analyzer")]
+#[command(version, about = "A fast, Wireshark-compatible packet analyzer", args_conflicts_with_subcommands = true, disable_help_flag = true)]
 struct Args {
-    /// Capture file to read ("-" for stdin).
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+    #[arg(long, action = clap::ArgAction::Help)]
+    help: Option<bool>,
+    /// Capture file to read ("-" for stdin). A bare argument works too.
     #[arg(short = 'r', value_name = "FILE")]
     read: Option<PathBuf>,
+    #[arg(value_name = "FILE", hide = true)]
+    file: Option<PathBuf>,
     /// Display filter.
     #[arg(short = 'Y', value_name = "FILTER")]
     filter: Option<String>,
-    /// Output format: text, fields.
+    /// Read filter (same as -Y).
+    #[arg(short = 'R', value_name = "FILTER")]
+    read_filter: Option<String>,
+    /// Write matching packets to a file; .gz and .zst compress.
+    #[arg(short = 'w', value_name = "FILE")]
+    write: Option<PathBuf>,
+    /// File format for -w: pcapng, pcap, nsecpcap.
+    #[arg(short = 'F', value_name = "TYPE")]
+    file_type: Option<String>,
+    /// Output format: text, tabs, fields, json, jsonraw, ek, pdml, psml, csv, carray.
     #[arg(short = 'T', value_name = "FORMAT")]
     format: Option<String>,
     /// Field to print with -T fields (repeatable).
     #[arg(short = 'e', value_name = "FIELD")]
     fields: Vec<String>,
-    /// Field output options, e.g. header=y, separator=, aggregator=| occurrence=f quote=d.
+    /// Field output options: header=y separator=, aggregator=| occurrence=f quote=d.
     #[arg(short = 'E', value_name = "OPTION")]
     field_opts: Vec<String>,
     /// Print the full packet tree.
     #[arg(short = 'V')]
     verbose: bool,
+    /// Print the tree only for these protocols, comma separated.
+    #[arg(short = 'O', value_name = "PROTOS")]
+    only: Option<String>,
+    /// Hex dump of each packet.
+    #[arg(short = 'x')]
+    hex: bool,
     /// Stop after this many packets.
     #[arg(short = 'c', value_name = "COUNT")]
     count: Option<usize>,
+    /// Time format: r, a, ad, u, ud, e, d.
+    #[arg(short = 't', value_name = "FORMAT", default_value = "r")]
+    time: String,
+    /// Statistic: io,phs | conv,tcp | endpoints,ip | io,stat,1 | follow,tcp,ascii,0 | expert | srt | top,FIELD | ...
+    #[arg(short = 'z', value_name = "STAT")]
+    stats: Vec<String>,
+    /// Save transferred files: PROTOCOL,DIR (http, tftp).
+    #[arg(long, value_name = "PROTO,DIR")]
+    export_objects: Vec<String>,
     /// Decode-as rule, e.g. tcp.port==8888,http.
     #[arg(short = 'd', value_name = "RULE")]
     decode_as: Vec<String>,
     /// Preference, e.g. tls.keylog_file:keys.log.
     #[arg(short = 'o', value_name = "PREF:VALUE")]
     prefs: Vec<String>,
+    /// Suppress packet output.
+    #[arg(short = 'q')]
+    quiet: bool,
+    /// Do not resolve names (default).
+    #[arg(short = 'n')]
+    numeric: bool,
+    /// Resolve names from hosts files and captured DNS.
+    #[arg(short = 'N', value_name = "FLAGS")]
+    resolve: Option<String>,
+    /// Two-pass analysis. Always on; accepted for compatibility.
+    #[arg(short = '2')]
+    two_pass: bool,
     /// List a registry and exit: fields, protocols.
     #[arg(short = 'G', value_name = "REPORT")]
     glossary: Option<String>,
-    /// Ignored; names are never resolved unless asked for.
-    #[arg(short = 'n')]
-    numeric: bool,
-    /// Second pass; oxshark always analyses the whole file first.
-    #[arg(short = '2')]
-    two_pass: bool,
+    #[arg(long, value_enum, default_value = "auto")]
+    engine: Engine,
+
+    /// Capture from this interface (repeatable).
+    #[arg(short = 'i', value_name = "INTERFACE", help_heading = "Capture")]
+    iface: Vec<String>,
+    /// List interfaces.
+    #[arg(short = 'D', help_heading = "Capture")]
+    list: bool,
+    /// Capture filter (BPF).
+    #[arg(short = 'f', value_name = "BPF", help_heading = "Capture", default_value = "")]
+    bpf: String,
+    /// Bytes to keep of each packet.
+    #[arg(short = 's', value_name = "LEN", help_heading = "Capture", default_value_t = 262144)]
+    snaplen: i32,
+    /// Kernel buffer in MiB.
+    #[arg(short = 'B', value_name = "MIB", help_heading = "Capture", default_value_t = 16)]
+    buffer: i32,
+    /// Leave promiscuous mode off.
+    #[arg(short = 'p', help_heading = "Capture")]
+    no_promisc: bool,
+    /// Monitor mode for Wi-Fi.
+    #[arg(short = 'I', help_heading = "Capture")]
+    monitor: bool,
+    /// Stop condition: duration:SECS, filesize:KB, files:N, packets:N.
+    #[arg(short = 'a', value_name = "COND", help_heading = "Capture")]
+    autostop: Vec<String>,
+    /// Ring buffer with -w: filesize:KB, duration:SECS, files:N, packets:N.
+    #[arg(short = 'b', value_name = "COND", help_heading = "Capture")]
+    ring: Vec<String>,
+    /// Extra argument for an extcap interface (repeatable).
+    #[arg(long, value_name = "ARG", help_heading = "Capture", allow_hyphen_values = true)]
+    extcap_arg: Vec<String>,
+}
+#[derive(Subcommand)]
+enum Cmd {
+    /// Capture file properties.
+    Info { files: Vec<PathBuf>, #[arg(long)] json: bool },
+    /// Copy a capture while changing it.
+    Edit(tools::Edit),
+    /// Merge captures by timestamp.
+    Merge { #[arg(short = 'w', value_name = "FILE")] out: PathBuf, files: Vec<PathBuf>, /** Append in argument order instead. */ #[arg(short = 'a')] append: bool },
 }
 
 fn main() {
@@ -58,7 +146,7 @@ fn main() {
 }
 
 fn prefs(a: &Args) -> Result<Prefs> {
-    let mut p = Prefs::default();
+    let mut p = Prefs { keylog: std::env::var_os("SSLKEYLOGFILE").map(PathBuf::from).filter(|p| p.exists()), ..Default::default() };
     for o in &a.prefs {
         let (k, v) = o.split_once(':').context("preferences look like name:value")?;
         let on = v.trim().eq_ignore_ascii_case("true");
@@ -70,8 +158,9 @@ fn prefs(a: &Args) -> Result<Prefs> {
         }
     }
     for d in &a.decode_as {
-        let (sel, proto) = d.split_once(',').context("decode-as rules look like tcp.port==8888,http")?;
-        let (t, port) = sel.split_once("==").context("decode-as rules look like tcp.port==8888,http")?;
+        const HELP: &str = "decode-as rules look like tcp.port==8888,http";
+        let (sel, proto) = d.split_once(',').context(HELP)?;
+        let (t, port) = sel.split_once("==").context(HELP)?;
         let kind = match t { "tcp.port" => Kind::Tcp, "udp.port" => Kind::Udp, "sctp.port" => Kind::Sctp, _ => bail!("decode-as supports tcp.port, udp.port and sctp.port, not {t}") };
         if !REG.by_name.contains_key(proto) { bail!("unknown protocol {proto}"); }
         p.decode_as.push(session::DecodeAs { kind, port: port.parse().context("bad port")?, proto: proto.into() });
@@ -89,49 +178,119 @@ fn glossary(what: &str) -> Result<()> {
     Ok(out.flush()?)
 }
 
+/// Replaces this process's work with the same tshark invocation.
+fn hand_over(a: &Args, why: &str) -> Result<()> {
+    if a.engine == Engine::Native { bail!("{why}"); }
+    let Some(t) = compat::tool("tshark") else { bail!("{why} (installing Wireshark lets oxshark hand such requests to tshark)") };
+    if !why.is_empty() { eprintln!("oxshark: {why}; using tshark for this one"); }
+    let mut skip = false;
+    let mut args: Vec<_> = std::env::args_os().skip(1).filter(|x| { let s = x.to_string_lossy(); if skip { skip = false; return false; } if s == "--engine" { skip = true; return false; } !s.starts_with("--engine=") }).collect();
+    if let (None, Some(f)) = (&a.read, &a.file) { args.retain(|x| x != f.as_os_str()); args.splice(0..0, ["-r".into(), f.clone().into_os_string()]); }
+    let st = std::process::Command::new(t).args(args).status()?;
+    std::process::exit(st.code().unwrap_or(1));
+}
+
+struct FieldOut { groups: Vec<Vec<&'static Field>>, sep: String, agg: String, occ: char, quote: Option<char>, header: bool }
+impl FieldOut {
+    fn new(a: &Args) -> Result<FieldOut, String> {
+        let mut o = FieldOut { groups: vec![], sep: "\t".into(), agg: ",".into(), occ: 'a', quote: None, header: false };
+        for f in &a.fields { o.groups.push(REG.fields.get(f.as_str()).cloned().ok_or_else(|| format!("no native field {f}"))?); }
+        for e in &a.field_opts {
+            let Some((k, v)) = e.split_once('=') else { return Err("field options look like name=value".into()) };
+            match k { "separator" => o.sep = v.replace("/t", "\t").replace("/s", " "), "aggregator" => o.agg = v.replace("/s", " "), "occurrence" => o.occ = v.chars().next().unwrap_or('a'), "header" => o.header = v.starts_with('y'),
+                "quote" => o.quote = match v { "d" => Some('"'), "s" => Some('\''), _ => None }, _ => return Err(format!("unknown field option {k}")) }
+        }
+        Ok(o)
+    }
+    fn write(&self, st: &mut String, cx: &Cx) {
+        for (i, g) in self.groups.iter().enumerate() {
+            if i > 0 { st.push_str(&self.sep); }
+            let mut it = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| if n.val.is_none() { n.field.label.to_string() } else { field::escape(&n.val.show(n.field)) });
+            let v = match self.occ { 'f' => it.next().unwrap_or_default(), 'l' => it.last().unwrap_or_default(), _ => it.collect::<Vec<_>>().join(&self.agg) };
+            match self.quote { Some(q) if !v.is_empty() => { st.push(q); st.push_str(&v); st.push(q); } _ => st.push_str(&v) }
+        }
+        st.push('\n');
+    }
+}
+
+/// Everything about printing packets, shared by file reading and live capture.
+struct Printer { fields: Option<FieldOut>, fmt: Fmt, hex: bool, time: TimeFmt, only: Vec<String>, names: Option<names::Names>, first: bool }
+impl Printer {
+    fn emit(&mut self, t: &Tables, ids: &[u32], out: &mut impl Write) -> Result<()> {
+        let mode = if self.fields.is_some() { Mode::Filter } else { self.fmt.mode() };
+        let want: Option<Vec<&'static Field>> = self.fields.as_ref().map(|f| f.groups.concat());
+        for ch in ids.chunks(1 << 14) {
+            let head = if self.first { ch.first().copied() } else { None };
+            for part in t.scan(ch, mode, want.as_deref(), false, String::new, |st: &mut String, cx| {
+                if let Some(f) = &self.fields { f.write(st, cx); return; }
+                if !self.only.is_empty() {
+                    for n in cx.nodes.iter().filter(|n| n.flags & dissect::HIDDEN == 0) { if n.depth == 0 { st.push_str(&n.label()); st.push('\n'); } }
+                    for (k, n) in cx.nodes.iter().enumerate().filter(|(_, n)| n.depth == 0 && self.only.iter().any(|o| o == n.field.name)) {
+                        st.push_str(&n.label()); st.push('\n');
+                        for m in cx.nodes[k + 1..].iter().take_while(|m| m.depth > 0) { *st += &format!("{:w$}{}\n", "", m.label(), w = m.depth as usize * 4); }
+                    }
+                    st.push('\n'); return;
+                }
+                if let (Some(n), Fmt::Summary) = (&self.names, self.fmt) { *st += &format!("{:5} {:>11} {} → {} {} {} {}\n", cx.pkt + 1, fmt_time(t, cx.pkt, self.time), n.host(cx.src), n.host(cx.dst), cx.protocol, t.lens(cx.pkt).1, field::escape(&cx.info)); }
+                else { export::write(st, t, cx, self.fmt, self.time, Some(cx.pkt) == head); }
+                if self.hex { export::write(st, t, cx, Fmt::Hex, self.time, true); }
+            }) { out.write_all(part.as_bytes())?; }
+            self.first = false;
+        }
+        Ok(())
+    }
+}
+
 fn run() -> Result<()> {
-    let a = Args::parse();
+    let mut a = Args::parse();
+    match a.cmd.take() {
+        Some(Cmd::Info { files, json }) => return tools::info(&files, json),
+        Some(Cmd::Edit(e)) => return tools::edit(&e),
+        Some(Cmd::Merge { out, files, append }) => return tools::merge(&out, &files, append),
+        None => {}
+    }
     if let Some(g) = &a.glossary { return glossary(g); }
-    let path = a.read.clone().context("nothing to do: give a file with -r")?;
+    if a.list { for (i, d) in capture::live::devices()?.iter().enumerate() { println!("{}. {}{}{}", i + 1, d.name, if d.desc.is_empty() { String::new() } else { format!(" ({})", d.desc) }, if d.addrs.is_empty() { String::new() } else { format!("  {}", d.addrs.join(", ")) }); } return Ok(()); }
+    if a.engine == Engine::Wireshark { return hand_over(&a, ""); }
+
+    let fields = if a.format.as_deref() == Some("fields") { match FieldOut::new(&a) { Ok(f) => Some(f), Err(e) => return hand_over(&a, &e) } } else { None };
+    let fmt = match a.format.as_deref() { None | Some("text") if a.verbose => Fmt::Tree, None | Some("fields") => Fmt::Summary, Some(f) => Fmt::parse(f).with_context(|| format!("unknown output format {f}"))? };
+    let time = match a.time.as_str() { "r" => TimeFmt::Relative, "a" => TimeFmt::Absolute, "ad" => TimeFmt::AbsoluteDate, "u" => TimeFmt::Utc, "ud" => TimeFmt::UtcDate, "e" => TimeFmt::Epoch, "d" => TimeFmt::Delta, x => bail!("unknown time format {x}") };
+    let mut pr = Printer { fields, fmt, hex: a.hex, time, only: a.only.iter().flat_map(|o| o.split(',').map(str::to_string)).collect(), names: a.resolve.is_some().then(names::Names::load), first: true };
+
+    let live = !a.iface.is_empty() || (a.read.is_none() && a.file.is_none());
+    let text = [&a.read_filter, &a.filter].into_iter().flatten().map(|f| format!("({f})")).collect::<Vec<_>>().join(" && ");
+    let filter = match filter::compile(&text) { Ok(f) => Ok(f), Err(e) if live => return Err(e.into()), Err(e) => Err(e) };
+    if live { return tools::live(&a, prefs(&a)?, filter.unwrap(), &mut pr); }
+
+    let path = a.read.clone().or(a.file.clone()).unwrap();
     let s = Session::load(&path, prefs(&a)?)?;
     let t = &s.t;
     let mut ids = t.all();
-    if let Some(f) = &a.filter { if let Some(f) = filter::compile(f)? { ids = f.run(t, &ids); } }
-    if let Some(c) = a.count { ids.truncate(c); }
-    let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
-    if a.format.as_deref() == Some("fields") {
-        let mut o = (("\t".to_string(), ",".to_string()), 'a', false, None);
-        for e in &a.field_opts {
-            let (k, v) = e.split_once('=').context("field options look like name=value")?;
-            match k { "separator" => o.0 .0 = v.replace("/t", "\t").replace("/s", " "), "aggregator" => o.0 .1 = v.replace("/s", " "), "occurrence" => o.1 = v.chars().next().unwrap_or('a'), "header" => o.2 = v.starts_with('y'), "quote" => o.3 = match v { "d" => Some('"'), "s" => Some('\''), _ => None }, _ => bail!("unknown field option {k}") }
-        }
-        let groups: Vec<&Vec<&'static Field>> = a.fields.iter().map(|f| REG.fields.get(f.as_str()).with_context(|| format!("unknown field {f}"))).collect::<Result<_>>()?;
-        let want: Vec<&'static Field> = groups.iter().flat_map(|g| g.iter().copied()).collect();
-        if o.2 { writeln!(out, "{}", a.fields.join(&o.0 .0))?; }
-        for ch in ids.chunks(1 << 16) {
-            for part in t.scan(ch, Mode::Filter, Some(&want), false, String::new, |st: &mut String, cx| {
-                for (i, g) in groups.iter().enumerate() {
-                    if i > 0 { st.push_str(&o.0 .0); }
-                    let vals: Vec<_> = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| if n.val.is_none() { n.field.label.to_string() } else { field::escape(&n.val.show(n.field)) }).collect();
-                    let v = match o.1 { 'f' => vals.first().map(|s| s.to_string()).unwrap_or_default(), 'l' => vals.last().map(|s| s.to_string()).unwrap_or_default(), _ => vals.join(&o.0 .1) };
-                    if let Some(q) = o.3 { if !v.is_empty() { st.push(q); st.push_str(&v); st.push(q); } } else { st.push_str(&v); }
-                }
-                st.push('\n');
-            }) { out.write_all(part.as_bytes())?; }
-        }
-        return Ok(out.flush()?);
+    match filter {
+        Ok(Some(f)) => ids = f.run(t, &ids),
+        Ok(None) => {}
+        // Not a native field: ask Wireshark which packets match, then carry on natively.
+        Err(e) => match (a.engine, path.as_os_str() == "-") {
+            (Engine::Auto, false) if compat::Sharkd::available() => { ids = compat::Sharkd::open(&path, t.prefs.keylog.as_deref())?.filter(&text).map_err(|_| e)?; }
+            _ => return Err(e.into()),
+        },
     }
-    let first = t.first_ts();
-    for ch in ids.chunks(1 << 14) {
-        for part in t.scan(ch, if a.verbose { Mode::Full } else { Mode::Columns }, None, false, String::new, |st: &mut String, cx| {
-            use std::fmt::Write;
-            if a.verbose {
-                for n in cx.nodes.iter().filter(|n| n.flags & dissect::HIDDEN == 0) { let _ = writeln!(st, "{:w$}{}", "", n.label(), w = n.depth as usize * 4); }
-                st.push('\n');
-            } else {
-                let _ = writeln!(st, "{:5} {:11.6} {:>12} → {:<12} {} {} {}", cx.pkt + 1, (t.pkts[cx.pkt as usize].ts - first) as f64 / 1e9, cx.src, cx.dst, cx.protocol, t.lens(cx.pkt).1, cx.info);
-            }
-        }) { out.write_all(part.as_bytes())?; }
+    if let Some(c) = a.count { ids.truncate(c); }
+    if let Some(n) = &mut pr.names { n.learn(t, &t.all()); }
+    let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
+    for o in &a.export_objects {
+        let (p, dir) = o.split_once(',').context("--export-objects takes PROTOCOL,DIRECTORY")?;
+        let v = match p { "http" => objects::http(t, &ids), "tftp" => objects::tftp(t, &ids), _ => return hand_over(&a, &format!("no native object export for {p}")) };
+        eprintln!("{} {p} objects saved to {dir}", objects::save_all(&v, Path::new(dir))?);
+    }
+    for z in &a.stats { if !stats::run(&s, &ids, z, &mut out)? { out.flush()?; return hand_over(&a, &format!("no native statistic \"{z}\"")); } }
+    if let Some(w) = &a.write { tools::save(t, &ids, w, a.file_type.as_deref())?; }
+    if (a.write.is_none() || a.verbose || a.format.is_some()) && !a.quiet {
+        if let Some(f) = pr.fields.as_ref().filter(|f| f.header) { writeln!(out, "{}", a.fields.join(&f.sep))?; }
+        if pr.fields.is_none() { out.write_all(fmt.header().as_bytes())?; }
+        pr.emit(t, &ids, &mut out)?;
+        if pr.fields.is_none() { out.write_all(fmt.footer().as_bytes())?; }
     }
     Ok(out.flush()?)
 }

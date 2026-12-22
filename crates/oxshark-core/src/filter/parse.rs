@@ -159,6 +159,7 @@ impl Parser {
                 (P::Op(x, f, r), P::Lit(t, l)) => { ob = self.typed(P::Lit(t, l), f, op)?; oa = x.clone(); keep = P::Op(x, f, r); }
                 (P::Lit(t, l), P::Op(y, f, r)) => { oa = self.typed(P::Lit(t, l), f, op)?; ob = y.clone(); keep = P::Op(y, f, r); }
                 (P::Op(x, _, _), P::Op(y, f, r)) => { oa = x; ob = y.clone(); keep = P::Op(y, f, r); }
+                (P::Lit(Tok::Word(w), l), P::Lit(..)) if !w.starts_with(|c: char| c.is_ascii_digit()) => return Err(unknown(&w, l)),
                 (P::Lit(_, l), P::Lit(..)) => return Err(FilterError { msg: "one side of a comparison must be a field".into(), at: l }),
             }
             let e = Expr::Cmp { op, all: quant.or(all).unwrap_or(false), a: oa, b: ob };

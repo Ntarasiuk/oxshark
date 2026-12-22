@@ -5,7 +5,14 @@ pub mod field;
 #[macro_use]
 pub mod dissect;
 pub mod capture;
+pub mod color;
 pub mod compat;
+pub mod export;
+pub mod follow;
+pub mod names;
+pub mod objects;
+pub mod stats;
+pub mod view;
 pub mod proto;
 pub mod filter;
 pub mod session;

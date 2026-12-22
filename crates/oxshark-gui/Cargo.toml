@@ -1,4 +1,19 @@
 [package]
-name="oxshark-gui"
-version.workspace=true
-edition.workspace=true
+name = "oxshark-gui"
+description = "Desktop packet analyzer built on oxshark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oxshark-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11"] }
+egui_plot = "0.39"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+mimalloc = { version = "0.1", default-features = false }
+regex = "1"

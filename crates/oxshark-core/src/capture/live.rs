@@ -36,6 +36,11 @@ pub fn devices() -> Result<Vec<Device>> {
     }
     Ok(v)
 }
+/// The interface most likely to carry the user's traffic.
+pub fn default_device(d: &[Device]) -> Option<&Device> {
+    let routable = |d: &&Device| d.up && !d.loopback && d.addrs.iter().any(|a| a.parse::<std::net::Ipv4Addr>().is_ok_and(|a| !a.is_link_local() && !a.is_loopback()));
+    d.iter().find(routable).or(d.first())
+}
 fn extcap_bins() -> Vec<std::path::PathBuf> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     [home.join(".config/oxshark/extcap"), home.join(".local/lib/wireshark/extcap"), "/Applications/Wireshark.app/Contents/MacOS/extcap".into(), "/usr/lib/wireshark/extcap".into(), "/usr/lib/x86_64-linux-gnu/wireshark/extcap".into()]
