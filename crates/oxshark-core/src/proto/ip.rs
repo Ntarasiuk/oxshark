@@ -66,6 +66,12 @@ fields! {
     ICMP6_CODE = uint("icmpv6.code", "Code");
     ICMP6_CSUM = hex("icmpv6.checksum", "Checksum", 4);
     ICMP6_ID = hex("icmpv6.echo.identifier", "Identifier", 4);
+    ICMP_RESP_IN = framenum("icmp.resp_in", "Response frame");
+    ICMP_RESP_TO = framenum("icmp.resp_to", "Request frame");
+    ICMP_RTT = Field::new("icmp.resptime", "Response time", Ty::Float);
+    ICMP6_RESP_IN = framenum("icmpv6.resp_in", "Response In");
+    ICMP6_RESP_TO = framenum("icmpv6.resp_to", "Response To");
+    ICMP6_RTT = Field::new("icmpv6.resptime", "Response Time", Ty::Float);
     ICMP6_SEQ = uint("icmpv6.echo.sequence_number", "Sequence");
     ICMP6_MTU = uint("icmpv6.mtu", "MTU");
     ND_NS_TGT = ipv6("icmpv6.nd.ns.target_address", "Target Address");
@@ -166,8 +172,8 @@ pub fn checksum(parts: &[&[u8]]) -> u16 {
 }
 
 fn next<'a>(cx: &mut Cx<'a>, proto: u32, b: Buf<'a>) {
-    if cx.mode == Mode::Index && !matches!(proto, 6 | 17 | 132 | 136 | 4 | 41 | 47 | 51 | 97) { return; }
-    match REG.get(Ip, proto) { Some(d) => cx.call(d.run, b), None => { info!(cx, "{} ({proto})", ipproto(proto as u64).unwrap_or("Unassigned")); cx.data(b) } }
+    if cx.mode == Mode::Index && !matches!(proto, 1 | 58 | 6 | 17 | 132 | 136 | 4 | 41 | 47 | 51 | 97) { return; }
+    match REG.get(Ip, proto) { Some(d) => cx.call(d.run, b), None => { info!(cx, "{} ({proto})", ipproto(proto as u64).unwrap_or("Unknown")); cx.data(b) } }
 }
 
 fn ip4<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
@@ -320,7 +326,25 @@ fn quoted<'a>(cx: &mut Cx<'a>, b: Buf<'a>, v6: bool) {
     (cx.src, cx.dst, cx.protocol, cx.info, cx.sport, cx.dport, cx.nflow) = save;
 }
 
+/// Notes a ping for pairing, or names the packet it pairs with.
+fn echo<'a>(cx: &mut Cx<'a>, b: Buf<'a>, reply: bool, f: [&'static Field; 3], sp: &str) -> R {
+    if cx.mode == Mode::Index { cx.echo = Some(Box::new(Echo { reply, src: cx.src, dst: cx.dst, id: b.be32(4)? })); return Ok(()); }
+    let t = cx.t;
+    match t.echo.get(&cx.pkt) {
+        Some(&p) if reply => {
+            info_add!(cx, "{sp}(request in {})", p + 1);
+            cx.gen(f[1], Value::U(p as u64 + 1));
+            let ms = (t.pkts[cx.pkt as usize].ts - t.pkts[p as usize].ts) as f64 / 1e6;
+            let n = cx.gen(f[2], Value::F(ms)); label!(cx, n, "{}: {ms:.3} ms", f[2].label);
+        }
+        Some(&p) => { info_add!(cx, "{sp}(reply in {})", p + 1); cx.gen(f[0], Value::U(p as u64 + 1)); }
+        None if !reply => { info_add!(cx, "{sp}(no response found!)"); cx.expert(Sev::Warn, "Sequence", "No response seen to ICMP request"); }
+        None => {}
+    }
+    Ok(())
+}
 fn icmp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
+    if cx.mode == Mode::Index { let t = b.u8(0)?; return if matches!(t, 0 | 8) { echo(cx, b, t == 0, [&ICMP_RESP_IN; 3], "") } else { Ok(()) }; }
     cx.layer(&ICMP, b, b.len());
     let t = cx.be(&ICMP_TYPE, b, 0, 1)?; let c = b.u8(1)?;
     let code = match (t, c) { (3, 0) => "Network unreachable", (3, 1) => "Host unreachable", (3, 2) => "Protocol unreachable", (3, 3) => "Port unreachable", (3, 4) => "Fragmentation needed", (3, 5) => "Source route failed", (3, 9) => "Network administratively prohibited", (3, 10) => "Host administratively prohibited", (3, 13) => "Communication administratively filtered", (11, 0) => "Time to live exceeded in transit", (11, 1) => "Fragment reassembly time exceeded", (5, 0) => "Redirect for network", (5, 1) => "Redirect for host", _ => "" };
@@ -331,8 +355,9 @@ fn icmp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
         0 | 8 => {
             let id = cx.be(&ICMP_IDENT, b, 4, 2)?; let s = cx.be(&ICMP_SEQ, b, 6, 2)?; cx.le(&ICMP_SEQ_LE, b, 6, 2)?;
             let ttl = cx.node(&IP_TTL).and_then(|n| n.val.as_u64());
-            info!(cx, "{nm}  id=0x{id:04x}, seq={s}/{}", b.le16(6)?);
+            info!(cx, "{nm:<20} id=0x{id:04x}, seq={s}/{}", b.le16(6)?);
             if let Some(t) = ttl { info_add!(cx, ", ttl={t}"); }
+            echo(cx, b, t == 0, [&ICMP_RESP_IN, &ICMP_RESP_TO, &ICMP_RTT], " ")?;
             cx.data(b.at(8));
         }
         3 | 4 | 5 | 11 | 12 => {
@@ -345,6 +370,7 @@ fn icmp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     Ok(())
 }
 fn icmp6<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
+    if cx.mode == Mode::Index { let t = b.u8(0)?; return if matches!(t, 128 | 129) { echo(cx, b, t == 129, [&ICMP_RESP_IN; 3], "") } else { Ok(()) }; }
     cx.layer(&ICMP6, b, b.len());
     let t = cx.be(&ICMP6_TYPE, b, 0, 1)?; let c = cx.be(&ICMP6_CODE, b, 1, 1)?; cx.be(&ICMP6_CSUM, b, 2, 2)?;
     let nm = icmp6_type(t).unwrap_or("Unknown");
@@ -353,7 +379,7 @@ fn icmp6<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     match t {
         1..=4 => {
             if t == 2 { cx.be(&ICMP6_MTU, b, 4, 4)?; }
-            let cs = match (t, c) { (1, 0) => "no route to destination", (1, 1) => "Administratively prohibited", (1, 3) => "Address unreachable", (1, 4) => "Port unreachable", (3, 0) => "hop limit exceeded in transit", (3, 1) => "fragment reassembly time exceeded", _ => "" };
+            let cs = match (t, c) { (1, 0) => "No route to destination", (1, 1) => "Administratively prohibited", (1, 3) => "Address unreachable", (1, 4) => "Port unreachable", (3, 0) => "Hop limit exceeded in transit", (3, 1) => "Fragment reassembly time exceeded", _ => "" };
             if !cs.is_empty() { info_add!(cx, " ({cs})"); }
             quoted(cx, b.at(8), true);
         }
@@ -361,6 +387,7 @@ fn icmp6<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
             let id = cx.be(&ICMP6_ID, b, 4, 2)?; let s = cx.be(&ICMP6_SEQ, b, 6, 2)?;
             let hl = cx.node(&IP6_HLIM).and_then(|n| n.val.as_u64());
             info_add!(cx, " id=0x{id:04x}, seq={s}"); if let Some(h) = hl { info_add!(cx, ", hop limit={h}"); }
+            echo(cx, b, t == 129, [&ICMP6_RESP_IN, &ICMP6_RESP_TO, &ICMP6_RTT], " ")?;
             cx.data(b.at(8));
         }
         130..=132 => { cx.be(&MLD_MAX, b, 4, 2)?; cx.ip6(&MLD_ADDR, b, 8)?; }

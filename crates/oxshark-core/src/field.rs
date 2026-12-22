@@ -127,12 +127,9 @@ impl<'a> Value<'a> {
             Value::S(s) => Cow::Borrowed(s),
             Value::U(v) => Cow::Owned(match f.disp {
                 Disp::Hex(w) | Disp::HexDec(w) => format!("0x{:0w$x}", v, w = w as usize),
-<<<<<<< HEAD
-=======
                 Disp::Oct => format!("0{v:o}"),
                 // tshark escapes the NUL twice in field output.
                 Disp::Char => match v as u8 { 0 => "'\\\\0'".into(), c @ 0x20..=0x7e => format!("'{}'", c as char), c => format!("'\\\\x{c:02x}'") },
->>>>>>> t3/add-protocol-dissectors
                 _ => v.to_string(),
             }),
             Value::I(v) => Cow::Owned(v.to_string()),

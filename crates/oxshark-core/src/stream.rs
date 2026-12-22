@@ -206,7 +206,36 @@ impl Stream {
                     }
                 }
             },
-            Kind::Sctp => {}
+            Kind::Sctp => self.sctp(d, x),
+        }
+    }
+
+    /// Notes initial TSNs and joins messages split over several DATA chunks.
+    fn sctp(&mut self, d: u8, x: &Feed) {
+        let be = |o: usize| x.data.get(o..o + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()));
+        let mut o = 12;
+        while let Some(h) = be(o) {
+            let (t, f, l) = (h >> 24, h >> 16 & 3, (h & 0xffff) as usize);
+            if l < 4 { break; }
+            let dir = &mut self.dirs[d as usize];
+            if let (1 | 2, Some(n)) = (t, be(o + 16)) { dir.isn = Some(n); dir.ooo.clear(); }
+            if let (0, Some(tsn), 16.., true) = (t, be(o + 4), l, x.data.len() >= o + l) {
+                dir.isn.get_or_insert(tsn);
+                if f != 3 && !dir.ooo.iter().any(|p| p.0 == tsn) {
+                    if dir.ooo.len() >= 1024 { dir.ooo.remove(0); }
+                    let at = dir.ooo.partition_point(|p| (p.0.wrapping_sub(tsn) as i32) < 0);
+                    dir.ooo.insert(at, (tsn, Seg { pkt: x.pkt, off: x.f.pay_off + o as u32 + 16, len: l as u32 - 16 }, Box::new([f as u8])));
+                    let joined = |w: &[(u32, Seg, Box<[u8]>)]| w[1].0 == w[0].0.wrapping_add(1);
+                    let (mut a, mut z) = (at, at);
+                    while a > 0 && dir.ooo[a].2[0] & 2 == 0 && joined(&dir.ooo[a - 1..=a]) { a -= 1; }
+                    while z + 1 < dir.ooo.len() && dir.ooo[z].2[0] & 1 == 0 && joined(&dir.ooo[z..=z + 1]) { z += 1; }
+                    if dir.ooo[a].2[0] & 2 != 0 && dir.ooo[z].2[0] & 1 != 0 {
+                        let segs: Box<[Seg]> = dir.ooo.drain(a..=z).map(|p| p.1).collect();
+                        self.pdus.push(Pdu { pkt: x.pkt, off: 0, len: segs.iter().map(|s| s.len).sum(), segs: Some(segs), meta: None, dir: d, proto: None });
+                    }
+                }
+            }
+            o += l + 3 & !3;
         }
     }
 

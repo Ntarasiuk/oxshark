@@ -24,6 +24,9 @@ pub struct Prefs {
     pub verify_checksums: bool,
 }
 
+/// What the index phase learns from one packet.
+type Rec = ([Option<FlowRec>; 2], Option<FragRec>, Option<Arc<[u8]>>, Option<Box<Echo>>);
+
 /// Everything dissectors may look up. Read-only while dissecting.
 #[derive(Default)]
 pub struct Tables {
@@ -38,6 +41,8 @@ pub struct Tables {
     pub defrag: HashMap<u32, Box<[Seg]>>,
     /// Fragment -> packet in which the datagram was reassembled.
     pub frag_in: HashMap<u32, u32>,
+    /// Ping request <-> reply, both ways.
+    pub echo: HashMap<u32, u32>,
     /// Transport payloads that do not sit contiguously in the frame.
     pub owned: HashMap<u32, Arc<[u8]>>,
     pub names: HashMap<Addr, String>,
@@ -123,6 +128,8 @@ pub struct Session {
     parser: Option<Parser>,
     lookup: HashMap<Key, u32>,
     frags: HashMap<(Addr, Addr, u32, u8), Frags>,
+    /// Pings still waiting for a reply.
+    pings: HashMap<(Addr, Addr, u32), u32>,
     counts: [u32; 3],
 }
 
@@ -134,7 +141,7 @@ impl Session {
     pub fn empty(prefs: Prefs) -> Session {
         let mut t = Tables { prefs, ..Default::default() };
         if let Some(k) = &t.prefs.keylog { if let Ok(s) = std::fs::read_to_string(k) { t.keys.parse(&s); } }
-        Session { t, parser: None, lookup: HashMap::new(), frags: HashMap::new(), counts: [0; 3] }
+        Session { t, parser: None, lookup: HashMap::new(), frags: HashMap::new(), pings: HashMap::new(), counts: [0; 3] }
     }
     /// Opens a file without indexing it; call [`Session::load_batch`] until it returns false.
     pub fn open(path: &Path, prefs: Prefs) -> Result<Session> {
@@ -202,7 +209,7 @@ impl Session {
         t.prefs = prefs;
         if let Some(k) = &t.prefs.keylog { if let Ok(s) = std::fs::read_to_string(k) { t.keys.parse(&s); } }
         t.flow.clear(); t.flow2.clear(); t.streams.clear(); t.defrag.clear(); t.frag_in.clear(); t.owned.clear();
-        self.lookup.clear(); self.frags.clear(); self.counts = [0; 3];
+        t.echo.clear(); self.pings.clear(); self.lookup.clear(); self.frags.clear(); self.counts = [0; 3];
         let n = t.pkts.len();
         let all = std::mem::take(&mut t.pkts);
         // Same batching as the first load, to bound peak memory.
@@ -211,12 +218,11 @@ impl Session {
     }
 
     fn index(&mut self, start: usize) {
-        type Rec = ([Option<FlowRec>; 2], Option<FragRec>, Option<Arc<[u8]>>);
         let n = self.t.pkts.len();
         fn one<'a>(t: &'a Tables, cx: &mut Cx<'a>, i: u32) -> Rec {
             t.dissect(cx, i);
             let own = cx.flows.iter().flatten().last().filter(|f| f.pay_src != 0).and_then(|f| cx.sources.get(f.pay_src as usize)).map(|s| Arc::from(s.1));
-            (cx.flows, cx.frag, own)
+            (cx.flows, cx.frag, own, cx.echo.take())
         }
         let t = &self.t;
         let blocks: Vec<Vec<Rec>> = (0..(n - start).div_ceil(2048)).into_par_iter().map(|c| {
@@ -236,6 +242,10 @@ impl Session {
                     let a = Bump::new();
                     recs[k] = one(&self.t, &mut Cx::new(&a, &self.t, Mode::Index), pkt);
                 }
+            }
+            if let Some(e) = recs[k].3.take() {
+                if !e.reply { self.pings.insert((e.src, e.dst, e.id), pkt); }
+                else if let Some(q) = self.pings.remove(&(e.dst, e.src, e.id)) { self.t.echo.insert(q, pkt); self.t.echo.insert(pkt, q); }
             }
             if let Some(o) = recs[k].2.take() { self.t.owned.insert(pkt, o); }
             let mut ids = [NO_FLOW; 2];
@@ -293,7 +303,7 @@ impl Session {
     }
 
     /// Whether a SYN starts a new conversation on known endpoints, considering packets still queued in this batch.
-    fn syn_differs(&self, id: u32, f: &FlowRec, work: &[(u32, u32, bool, bool)], recs: &[([Option<FlowRec>; 2], Option<FragRec>, Option<Arc<[u8]>>)], start: usize) -> bool {
+    fn syn_differs(&self, id: u32, f: &FlowRec, work: &[(u32, u32, bool, bool)], recs: &[Rec], start: usize) -> bool {
         let s = &self.t.streams[id as usize];
         if s.is_reuse(f) { return true; }
         let known = s.isn(s.dir_of(f.src, f.sport)).is_some();

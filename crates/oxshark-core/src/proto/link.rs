@@ -387,7 +387,12 @@ pub fn llc<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     let c = b.u8(2)?;
     let cl = if c & 3 == 3 { 1 } else { 2 };
     cx.be(&LLC_CTRL, b, 2, cl)?;
-    info!(cx, "DSAP {} Individual, SSAP {} Command", sap(d & 0xfe).unwrap_or("Unknown"), sap(s & 0xfe).unwrap_or("Unknown"));
+    let what = match c & 3 {
+        3 => format!("U, func={}", match (c & 0xec, s & 1) { (0x00, _) => "UI", (0x0c, 1) => "DM", (0x40, _) => "DISC", (0x60, _) => "UA", (0x6c, _) => "SABME", (0x84, _) => "FRMR", (0xac, _) => "XID", (0xe0, _) => "TEST", _ => "Unknown" }),
+        1 => format!("S, func={}, N(R)={}", ["RR", "RNR", "REJ", "SREJ"][c as usize >> 2 & 3], b.u8(3)? >> 1),
+        _ => format!("I, N(R)={}, N(S)={}", b.u8(3)? >> 1, c >> 1),
+    };
+    info!(cx, "{what}; DSAP {} {}, SSAP {} {}", sap(d & 0xfe).unwrap_or("Unknown"), if d & 1 == 0 { "Individual" } else { "Group" }, sap(s & 0xfe).unwrap_or("Unknown"), if s & 1 == 0 { "Command" } else { "Response" });
     let o = 2 + cl;
     if d == 0xaa && s == 0xaa {
         let oui = cx.be(&LLC_OUI, b, o, 3)?;

@@ -127,7 +127,10 @@ fields! {
     SCTP_CT = uint("sctp.chunk_type", "Chunk type").vals_fn(sctp_chunk);
     SCTP_CF = hex("sctp.chunk_flags", "Chunk flags", 2);
     SCTP_CL = uint("sctp.chunk_length", "Chunk length");
-    SCTP_TSN = uint("sctp.data_tsn_raw", "Transmission sequence number (absolute)").alias(&["sctp.data_tsn"]);
+    SCTP_RTSN = uint("sctp.data_tsn", "Transmission sequence number (relative)");
+    SCTP_TSN = uint("sctp.data_tsn_raw", "Transmission sequence number (absolute)");
+    SCTP_FRAG = framenum("sctp.fragment", "SCTP Fragment");
+    SCTP_REASM = framenum("sctp.reassembled_in", "Reassembled Message in frame");
     SCTP_SID = hex("sctp.data_sid", "Stream identifier", 4);
     SCTP_SSN = uint("sctp.data_ssn", "Stream sequence number");
     SCTP_PPID = uint("sctp.data_payload_proto_id", "Payload protocol identifier");
@@ -136,7 +139,7 @@ fields! {
     SCTP_OS = uint("sctp.init_nr_out_streams", "Number of outbound streams");
     SCTP_IS = uint("sctp.init_nr_in_streams", "Number of inbound streams");
     SCTP_ITSN = uint("sctp.init_initial_tsn", "Initial TSN");
-    SCTP_CTSN = uint("sctp.sack_cumulative_tsn_ack_raw", "Cumulative TSN ACK (absolute)").alias(&["sctp.sack_cumulative_tsn_ack"]);
+    SCTP_CTSN = uint("sctp.sack_cumulative_tsn_ack", "Cumulative TSN ACK (relative)");
 }
 static AN_NODES: [(u16, &Field); 15] = [(an::RETRANS, &AN_RETR), (an::FAST_RETRANS, &AN_FRETR), (an::SPURIOUS, &AN_SRETR), (an::OOO, &AN_OOO), (an::LOST, &AN_LOST), (an::DUP_ACK, &AN_DUP), (an::ZERO_WIN, &AN_ZW), (an::KEEPALIVE, &AN_KA), (an::KEEPALIVE_ACK, &AN_KAA), (an::WIN_UPDATE, &AN_WU), (an::WIN_FULL, &AN_WF), (an::ACK_LOST, &AN_AL), (an::PROBE, &AN_PR), (an::PROBE_ACK, &AN_PRA), (an::PORT_REUSE, &AN_REUSE)];
 
@@ -460,13 +463,16 @@ fn udp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
 }
 impl Cx<'_> { fn lite(&self) -> bool { self.nodes.iter().rev().find(|n| n.field.name == "ip.proto").is_some_and(|n| n.val == Value::U(136)) } }
 
-fn sctp_chunk(v: u64) -> Option<&'static str> { Some(match v { 0 => "DATA", 1 => "INIT", 2 => "INIT_ACK", 3 => "SACK", 4 => "HEARTBEAT", 5 => "HEARTBEAT_ACK", 6 => "ABORT", 7 => "SHUTDOWN", 8 => "SHUTDOWN_ACK", 9 => "ERROR", 10 => "COOKIE_ECHO", 11 => "COOKIE_ACK", 12 => "ECNE", 13 => "CWR", 14 => "SHUTDOWN_COMPLETE", 15 => "AUTH", 64 => "I_DATA", 0x80 => "ASCONF_ACK", 0xc0 => "FORWARD_TSN", 0xc1 => "ASCONF", _ => return None }) }
+fn sctp_chunk(v: u64) -> Option<&'static str> { Some(match v { 0 => "DATA", 1 => "INIT", 2 => "INIT_ACK", 3 => "SACK", 4 => "HEARTBEAT", 5 => "HEARTBEAT_ACK", 6 => "ABORT", 7 => "SHUTDOWN", 8 => "SHUTDOWN_ACK", 9 => "ERROR", 10 => "COOKIE_ECHO", 11 => "COOKIE_ACK", 12 => "ECNE", 13 => "CWR", 14 => "SHUTDOWN_COMPLETE", 15 => "AUTH", 64 => "I_DATA", 0x10 => "NR_SACK", 0x81 => "PKTDROP", 0x82 => "RE_CONFIG", 0x84 => "PAD", 0xc2 => "I_FORWARD_TSN", 0x80 => "ASCONF_ACK", 0xc0 => "FORWARD_TSN", 0xc1 => "ASCONF", _ => return None }) }
 fn sctp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     let (sp, dp) = (b.be16(0)?, b.be16(2)?);
     if cx.mode == Mode::Index {
         if cx.nflow < 2 { cx.flows[cx.nflow] = Some(FlowRec { kind: Kind::Sctp, src: cx.src, dst: cx.dst, sport: sp, dport: dp, seq: 0, ack: 0, win: 0, flags: 0, wscale: None, pay_src: b.src, pay_off: b.base, pay_len: b.len() as u32, wire_len: b.len() as u32 }); cx.nflow += 1; }
         return Ok(());
     }
+    let st = cx.t.stream_id(cx.pkt, cx.nflow).map(|s| &cx.t.streams[s as usize]);
+    let dir = st.map_or(0, |s| s.dir_of(cx.src, sp));
+    let rel = |v: u32, d: u8| v.wrapping_sub(st.and_then(|s| s.isn(d)).unwrap_or(0));
     cx.sport = Some(sp); cx.dport = Some(dp); cx.nflow += 1;
     let n = cx.layer(&SCTP, b, b.len());
     append!(cx, n, ", Src Port: {sp}, Dst Port: {dp}");
@@ -479,18 +485,31 @@ fn sctp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
         if l < 4 { return Err(Short); }
         let nm = sctp_chunk(t as u64).unwrap_or("Unknown");
         text!(cx, b, o, l, "{nm} chunk");
-        info_add!(cx, "{}{nm} ", if o == 12 { "" } else { ", " });
+        info_add!(cx, "{nm} ");
         cx.open();
         cx.be(&SCTP_CT, b, o, 1)?; cx.be(&SCTP_CF, b, o + 1, 1)?; cx.be(&SCTP_CL, b, o + 2, 2)?;
         match t {
             0 => {
-                let ts = cx.be(&SCTP_TSN, b, o + 4, 4)?; cx.be(&SCTP_SID, b, o + 8, 2)?; cx.be(&SCTP_SSN, b, o + 10, 2)?;
+                let ts = rel(b.be32(o + 4)?, dir); cx.add(&SCTP_RTSN, b, o + 4, 4, Value::U(ts as u64)); cx.be(&SCTP_TSN, b, o + 4, 4)?; cx.be(&SCTP_SID, b, o + 8, 2)?; cx.be(&SCTP_SSN, b, o + 10, 2)?;
                 let pp = cx.be(&SCTP_PPID, b, o + 12, 4)?;
-                info_add!(cx, "(TSN={ts})");
-                if f & 3 == 3 { payloads.push((pp as u32, b.sub(o + 16, l.saturating_sub(16)))); }
+                info_add!(cx, "(TSN={ts}) ");
+                let data = b.sub(o + 16, l.saturating_sub(16));
+                if f & 3 == 3 { payloads.push((pp as u32, data)); }
+                else if let Some(s) = st {
+                    let at = |g: &crate::stream::Seg| g.pkt == cx.pkt && g.off == data.base;
+                    let has = |p: &&Pdu| p.dir == dir && p.segs.as_ref().is_some_and(|v| v.iter().any(at));
+                    let k = s.pdus.partition_point(|p| p.pkt < cx.pkt);
+                    match s.pdus[k..].iter().take(4096).find(has) {
+                        Some(p) if p.pkt == cx.pkt => {
+                            for g in p.segs.iter().flat_map(|v| v.iter()) { let n = cx.gen(&SCTP_FRAG, Value::U(g.pkt as u64 + 1)); label!(cx, n, "Frame: {}, payload: {} bytes", g.pkt + 1, g.len); }
+                            let v = cx.t.pdu_bytes(p); payloads.push((pp as u32, cx.source_vec("Reassembled SCTP", &v)));
+                        }
+                        p => { info_add!(cx, "(Message Fragment) "); if let Some(p) = p { cx.gen(&SCTP_REASM, Value::U(p.pkt as u64 + 1)); } }
+                    }
+                }
             }
             1 | 2 => { cx.be(&SCTP_ITAG, b, o + 4, 4)?; cx.be(&SCTP_RWND, b, o + 8, 4)?; cx.be(&SCTP_OS, b, o + 12, 2)?; cx.be(&SCTP_IS, b, o + 14, 2)?; cx.be(&SCTP_ITSN, b, o + 16, 4)?; }
-            3 => { let a = cx.be(&SCTP_CTSN, b, o + 4, 4)?; cx.be(&SCTP_RWND, b, o + 8, 4)?; info_add!(cx, "(Ack={a})"); }
+            3 => { let a = rel(b.be32(o + 4)?, 1 - dir); cx.add(&SCTP_CTSN, b, o + 4, 4, Value::U(a as u64)); let w = cx.be(&SCTP_RWND, b, o + 8, 4)?; let gaps = if b.be16(o + 12)? > 0 && l >= 20 { format!("+{}", b.be16(o + 18)?) } else { String::new() }; info_add!(cx, "(Ack={a}{gaps}, Arwnd={w}) "); }
             _ => {}
         }
         cx.close();

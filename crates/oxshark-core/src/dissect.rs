@@ -145,6 +145,9 @@ pub struct FlowRec {
     /// Payload length on the wire, which exceeds `pay_len` for sliced captures.
     pub wire_len: u32,
 }
+/// A ping; `id` is identifier and sequence number.
+#[derive(Clone, Copy, Debug)]
+pub struct Echo { pub reply: bool, pub src: Addr, pub dst: Addr, pub id: u32 }
 #[derive(Clone, Copy, Debug)]
 pub struct FragRec { pub src: Addr, pub dst: Addr, pub id: u32, pub proto: u8, pub off: u32, pub more: bool, pub frame_off: u32, pub len: u32 }
 
@@ -191,6 +194,8 @@ pub struct Cx<'a> {
     pub flows: [Option<FlowRec>; 2],
     pub nflow: usize,
     pub frag: Option<FragRec>,
+    /// Ping seen while indexing.
+    pub echo: Option<Box<Echo>>,
     pub experts: Vec<ExpertItem>,
     /// Stream and PDU the current application dissector is running for.
     pub stream: Option<&'a Stream>,
@@ -218,13 +223,13 @@ impl<'a> Cx<'a> {
         Cx {
             arena, t, mode, interest: None, stop_l4: false, pkt: 0, nodes: Vec::new(), sources: Vec::new(), depth: 0,
             layers: Vec::new(), layer_no: 1, info: String::new(), protocol: "", src: Addr::None, dst: Addr::None,
-            sport: None, dport: None, flows: [None; 2], nflow: 0, frag: None, experts: Vec::new(), stream: None, pdu: None, dir: 0, calls: 0,
+            sport: None, dport: None, flows: [None; 2], nflow: 0, frag: None, echo: None, experts: Vec::new(), stream: None, pdu: None, dir: 0, calls: 0,
         }
     }
     pub fn reset(&mut self) {
         self.nodes.clear(); self.sources.clear(); self.depth = 0; self.layers.clear(); self.layer_no = 1; self.info.clear();
         self.protocol = ""; self.src = Addr::None; self.dst = Addr::None; self.sport = None; self.dport = None;
-        self.flows = [None; 2]; self.nflow = 0; self.frag = None; self.experts.clear(); self.stream = None; self.pdu = None; self.dir = 0; self.calls = 0;
+        self.flows = [None; 2]; self.nflow = 0; self.frag = None; self.echo = None; self.experts.clear(); self.stream = None; self.pdu = None; self.dir = 0; self.calls = 0;
     }
     /// True when formatted text (labels, info column) is wanted.
     #[inline] pub fn full(&self) -> bool { matches!(self.mode, Mode::Full) }
