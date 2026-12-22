@@ -170,6 +170,13 @@ impl Stream {
         self.kind == Kind::Tcp && f.flags & 0x12 == 0x02 && self.dirs[self.dir_of(f.src, f.sport) as usize].isn.is_some_and(|i| i != f.seq)
     }
 
+    /// Gives up on message framing after a decoder bug; packets stay visible as raw segments.
+    pub(crate) fn poison(&mut self, _pkt: u32) {
+        self.decoder = None; self.tries = u8::MAX;
+        for d in self.dirs.iter_mut() { d.pend.clear(); d.pend_segs.clear(); d.need = 0; d.ooo.clear(); d.ooo_bytes = 0; }
+        if self.kind == Kind::Tcp { self.an.resize_with(self.pkts.len(), Default::default); }
+    }
+
     pub fn feed(&mut self, x: &Feed, keys: &KeyLog, reused: bool) {
         let d = self.dir_of(x.f.src, x.f.sport);
         self.pkts.push(x.pkt);

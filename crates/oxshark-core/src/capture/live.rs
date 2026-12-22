@@ -60,12 +60,15 @@ pub fn start(opts: &[Options]) -> Result<Capture> {
     for (i, o) in opts.iter().enumerate() {
         let (tx, etx, stop, dropped, i) = (tx.clone(), etx.clone(), stop.clone(), dropped.clone(), i as u16);
         if let Some(bin) = &o.extcap { ifaces.push(start_extcap(bin, o, i, tx, etx, stop, &mut threads)?); continue; }
-        let mut c = pcap::Capture::from_device(o.iface.as_str())?.promisc(o.promisc).snaplen(o.snaplen).buffer_size(o.buffer_mb << 20).timeout(50).precision(pcap::Precision::Nano);
+        #[cfg_attr(windows, allow(unused_mut))]
+        let mut c = pcap::Capture::from_device(o.iface.as_str())?.promisc(o.promisc).snaplen(o.snaplen).buffer_size(o.buffer_mb << 20).timeout(50);
+        #[cfg(not(windows))]
+        { c = c.precision(pcap::Precision::Nano); }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         { c = c.rfmon(o.monitor); }
         // Not every platform can deliver nanosecond stamps.
         let (mut c, nano) = match c.open() {
-            Ok(c) => (c, true),
+            Ok(c) => (c, cfg!(not(windows))),
             Err(_) => { let c = pcap::Capture::from_device(o.iface.as_str())?.promisc(o.promisc).snaplen(o.snaplen).buffer_size(o.buffer_mb << 20).timeout(50); (c.open().with_context(|| format!("cannot capture on {}", o.iface))?, false) }
         };
         if !o.filter.is_empty() { c.filter(&o.filter, true).with_context(|| format!("capture filter {:?}", o.filter))?; }

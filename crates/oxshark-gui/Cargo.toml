@@ -17,3 +17,6 @@ rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png"] }
 mimalloc = { version = "0.1", default-features = false }
 regex = "1"
+
+[lints]
+workspace = true

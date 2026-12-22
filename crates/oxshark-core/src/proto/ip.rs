@@ -194,7 +194,7 @@ fn ip4<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     }
     if hl < 20 { return Err(Short); }
     // Zero total length means the sender offloaded segmentation.
-    let end = if tl < hl { b.len() } else { tl };
+    let end = if tl < hl { b.len().max(hl) } else { tl };
     let p = b.sub(hl, end - hl);
     if off > 0 || mf {
         let id = u16::from_be_bytes([h[4], h[5]]) as u32;

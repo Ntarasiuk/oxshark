@@ -19,7 +19,7 @@ enum Engine {
 }
 
 #[derive(Parser)]
-#[command(version, about = "A fast, Wireshark-compatible packet analyzer", args_conflicts_with_subcommands = true, disable_help_flag = true)]
+#[command(disable_version_flag = true, version, about = "A fast, Wireshark-compatible packet analyzer", args_conflicts_with_subcommands = true, disable_help_flag = true)]
 struct Args {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -126,6 +126,9 @@ struct Args {
     /// Extra argument for an extcap interface (repeatable).
     #[arg(long, value_name = "ARG", help_heading = "Capture", allow_hyphen_values = true)]
     extcap_arg: Vec<String>,
+    /// Print version.
+    #[arg(long, action = clap::ArgAction::Version)]
+    version: Option<bool>,
 }
 #[derive(Subcommand)]
 enum Cmd {

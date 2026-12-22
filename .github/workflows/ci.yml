@@ -1,13 +1,14 @@
 name: CI
 on: { push: { branches: [main] }, pull_request: }
 permissions: { contents: read }
+concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
 env: { CARGO_TERM_COLOR: always }
 jobs:
   test:
     strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
       - run: cargo build --locked --workspace
       # Test binaries would need Npcap's DLLs on Windows; live capture is off there.

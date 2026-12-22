@@ -246,7 +246,7 @@ impl<'a> Cx<'a> {
     pub fn layer(&mut self, p: &'static Field, b: Buf<'a>, len: usize) -> N {
         if !p.short.is_empty() { self.protocol = p.short; }
         if self.mode == Mode::Index { return NOP; }
-        self.layer_no = 1 + self.layers.iter().filter(|x| std::ptr::eq(**x, p)).count() as u8;
+        self.layer_no = (1 + self.layers.iter().filter(|x| std::ptr::eq(**x, p)).count()).min(255) as u8;
         self.layers.push(p);
         self.depth = 0;
         let n = self.add(p, b, 0, len, Value::None);
@@ -375,7 +375,11 @@ impl<'a> Cx<'a> {
         if self.calls >= 60 { return; }
         self.calls += 1;
         let (d, l) = (self.depth, self.layer_no);
-        if f(self, b).is_err() && self.mode != Mode::Index {
+        // A bug in one dissector must not take the application down. Debug builds still panic, so tests see it.
+        let r = if cfg!(debug_assertions) { f(self, b) } else {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self, b))).unwrap_or(Err(Short))
+        };
+        if r.is_err() && self.mode != Mode::Index {
             self.depth = 0;
             let (cap, len) = self.t.lens(self.pkt);
             if cap < len {

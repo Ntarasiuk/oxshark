@@ -276,7 +276,9 @@ impl Session {
                 let f = recs[w.1 as usize - start].0[w.2 as usize].unwrap();
                 let m = &t.pkts[w.1 as usize];
                 let data = if f.pay_src == 0 { t.frame(w.1).get(f.pay_off as usize..(f.pay_off + f.pay_len) as usize) } else { t.owned.get(&w.1).and_then(|o| o.get(f.pay_off as usize..(f.pay_off + f.pay_len) as usize)) };
-                s.feed(&Feed { pkt: w.1, ts: m.ts, wire: m.len, f, data: data.unwrap_or(&[]) }, &t.keys, w.3);
+                let x = Feed { pkt: w.1, ts: m.ts, wire: m.len, f, data: data.unwrap_or(&[]) };
+                if cfg!(debug_assertions) { s.feed(&x, &t.keys, w.3); }
+                else if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.feed(&x, &t.keys, w.3))).is_err() { s.poison(w.1); }
             });
         }
         self.t.streams = streams;
