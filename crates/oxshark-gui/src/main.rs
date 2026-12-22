@@ -152,6 +152,11 @@ impl App {
         }
         self.deep.as_ref()
     }
+    /// Asks Wireshark to name packets the native engine could not, if that is cheap or already running.
+    pub fn ask_rows(&mut self, ids: Vec<u32>) {
+        if self.deep.is_none() && self.total > AUTO_DEEP { return; }
+        if self.deep().is_some_and(|d| d.tx.send(Ask::Rows(ids.clone())).is_ok()) { self.list.deep.extend(ids.into_iter().map(|i| (i, None))); }
+    }
     fn resort(&mut self, col: usize, desc: bool) {
         self.sort = Some((col, desc)); let Some(c) = self.set.columns.get(col) else { return };
         if c.field == "%n" && !desc { self.sort = None; self.sorted = Job::default(); return; }
@@ -280,7 +285,7 @@ impl App {
         if self.job.poll() { match self.job.val.take() { Some(Ok(s)) => self.status = s, Some(Err(e)) => self.errors.push(e), None => {} } }
         if self.learn.poll() { self.names = Arc::new(self.learn.val.take().unwrap()); self.list.cache.clear(); }
         let g = self.eng.gen.load(Relaxed);
-        if g != self.gen && !self.eng.growing() { self.gen = g; self.list.cache.clear(); for w in &mut self.wins { w.tool.stale(); } self.detail.pkt = None; self.load_detail(); if !self.applied.is_empty() && self.view.as_ref().is_none_or(|v| v.done.load(Relaxed)) { self.apply_filter(); }
+        if g != self.gen && !self.eng.growing() { self.gen = g; self.list.cache.clear(); self.list.deep.clear(); for w in &mut self.wins { w.tool.stale(); } self.detail.pkt = None; self.load_detail(); if !self.applied.is_empty() && self.view.as_ref().is_none_or(|v| v.done.load(Relaxed)) { self.apply_filter(); }
             if self.started { let e = self.eng.clone(); self.learn.run(ctx, move || { let mut n = Names::load(); let s = e.s.read().unwrap(); n.learn(&s.t, &s.t.all()); n }); if self.sel.is_none() && self.total > 0 && !self.stick { act.push(Action::Select(0)); } } }
         // Rows may gain information (reassembly, responses) as later packets arrive.
         if self.eng.growing() && self.tick.elapsed().as_millis() > 1000 { self.tick = std::time::Instant::now(); self.list.cache.clear(); if self.detail.pkt.is_some() { self.load_detail(); } }
@@ -288,6 +293,7 @@ impl App {
         let mut got = vec![]; if let Some(d) = &self.deep { while let Ok(r) = d.rx.try_recv() { got.push(r); } }
         for r in got { match r {
             Reply::View(i, v) => { self.detail.waiting = false; if self.sel == Some(i) && !v.items.is_empty() { self.detail.set(i, *v); } }
+            Reply::Rows(v) => for (i, p, x) in v { self.list.cache.remove(&i); self.list.deep.insert(i, Some((p, x))); },
             Reply::Filter(f, r) => if f == self.applied { self.fpend = false; match r { Ok(v) => { self.deep_ids = Some(v); self.list.follow_sel = true; if let Some((c, d)) = self.sort { self.resort(c, d); } } Err(m) => { self.deep_ids = None; self.fmsg = Some(m); self.applied.clear(); } } },
             Reply::Taps(v) => self.taps = v, Reply::Tap(v) => for w in &mut self.wins { w.tool.tap(&v); }, Reply::Fail(m) => { self.detail.waiting = false; self.status = format!("Wireshark helper: {m}"); }
         } }

@@ -109,8 +109,8 @@ impl<T: Send + 'static> Job<T> {
     pub fn busy(&self) -> bool { self.rx.is_some() }
 }
 
-pub enum Ask { View(u32), Filter(String), Tap(String, String), Taps }
-pub enum Reply { View(u32, Box<PacketView>), Filter(String, Result<Vec<u32>, String>), Tap(Box<serde_json::Value>), Taps(Vec<(String, String)>), Fail(String) }
+pub enum Ask { View(u32), Rows(Vec<u32>), Filter(String), Tap(String, String), Taps }
+pub enum Reply { View(u32, Box<PacketView>), Rows(Vec<(u32, String, String)>), Filter(String, Result<Vec<u32>, String>), Tap(Box<serde_json::Value>), Taps(Vec<(String, String)>), Fail(String) }
 /// Owns a `sharkd` process on its own thread.
 pub struct Deep { pub tx: mpsc::Sender<Ask>, pub rx: mpsc::Receiver<Reply> }
 impl Deep {
@@ -127,6 +127,11 @@ impl Deep {
                     let d = s.as_mut().unwrap();
                     let r = match a {
                         Ask::View(i) => d.view(i).map(|v| Reply::View(i, Box::new(v))),
+                        Ask::Rows(ids) => (|| {
+                            let mut o = vec![];
+                            for run in ids.chunk_by(|a, b| a + 1 == *b) { o.extend(d.summaries(run[0], run.len() as u32)?.into_iter().zip(run).map(|((p, i), id)| (*id, p, i))); }
+                            Ok(Reply::Rows(o))
+                        })(),
                         Ask::Filter(f) => { let r = d.filter(&f).map_err(|e| e.to_string()); Ok(Reply::Filter(f, r)) }
                         Ask::Tap(t, f) => d.tap(&t, &f).map(|v| Reply::Tap(Box::new(v))),
                         Ask::Taps => d.taps().map(Reply::Taps),

@@ -13,7 +13,7 @@ pub fn tool(name: &str) -> Option<PathBuf> {
 
 /// Client for `sharkd`, Wireshark's JSON-RPC daemon. It supplies dissection, filters and
 /// statistics for anything the native engine does not cover. It runs as a separate process.
-pub struct Sharkd { child: Child, out: BufReader<ChildStdout>, id: u64, pub version: String }
+pub struct Sharkd { child: Child, out: BufReader<ChildStdout>, id: u64, pub version: String, /** Column numbers of Protocol and Info. */ cols: (u64, u64) }
 use crate::dissect::Sev;
 use crate::view::{Item, PacketView};
 use anyhow::{anyhow, bail, Context, Result};
@@ -27,8 +27,11 @@ impl Sharkd {
         let bin = tool("sharkd").context("Wireshark's sharkd is not installed")?;
         let mut child = Command::new(bin).arg("-").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let out = BufReader::new(child.stdout.take().unwrap());
-        let mut s = Sharkd { child, out, id: 0, version: String::new() };
-        s.version = s.call("info", json!({}))?["version"].as_str().unwrap_or("").to_string();
+        let mut s = Sharkd { child, out, id: 0, version: String::new(), cols: (0, 0) };
+let i = s.call("info", json!({}))?;
+        s.version = i["version"].as_str().unwrap_or("").to_string();
+        let col = |f: &str| i["columns"].as_array().and_then(|c| c.iter().position(|x| x["format"] == f)).unwrap_or(0) as u64;
+        s.cols = (col("%p"), col("%i"));
         Ok(s)
     }
     pub fn open(file: &std::path::Path, keylog: Option<&std::path::Path>) -> Result<Sharkd> {
@@ -57,10 +60,13 @@ impl Sharkd {
         let r = self.call("frames", json!({"filter": filter}))?;
         Ok(r.as_array().map(|a| a.iter().filter_map(|f| f["num"].as_u64()).map(|n| n as u32 - 1).collect()).unwrap_or_default())
     }
-    /// Packet-list columns of one frame.
-    pub fn columns(&mut self, i: u32) -> Result<Vec<String>> {
-        let r = self.call("frames", json!({"skip": i, "limit": 1}))?;
-        Ok(r[0]["c"].as_array().map(|a| a.iter().map(|s| s.as_str().unwrap_or("").into()).collect()).unwrap_or_default())
+    /// Protocol and Info text of `n` consecutive frames.
+    pub fn summaries(&mut self, from: u32, n: u32) -> Result<Vec<(String, String)>> {
+        let mut p = json!({"limit": n, "column0": self.cols.0, "column1": self.cols.1});
+        if from > 0 { p["skip"] = from.into(); } // Zero is rejected.
+        let r = self.call("frames", p)?;
+        let g = |x: &J, i: usize| x["c"][i].as_str().unwrap_or("").to_string();
+        Ok(r.as_array().into_iter().flatten().map(|x| (g(x, 0), g(x, 1))).collect())
     }
     pub fn view(&mut self, i: u32) -> Result<PacketView> {
         let r = self.call("frame", json!({"frame": i + 1, "proto": true, "bytes": true}))?;

@@ -5,9 +5,9 @@ use eframe::egui::{self, Align2, Color32, Key, Rect, Sense, Ui};
 use oxshark_core::{export, field::Field, Mode, Tables, REG};
 use std::collections::HashMap;
 
-pub struct Row { pub cells: Vec<String>, pub color: Option<([u8; 3], [u8; 3])> }
+pub struct Row { pub cells: Vec<String>, /** Payload the native engine could not name. */ pub partial: bool, pub color: Option<([u8; 3], [u8; 3])> }
 #[derive(Default)]
-pub struct List { pub top: f64, pub cache: HashMap<u32, Row>, pub follow_sel: bool, pub visible: usize, pub map: crate::engine::Job<Vec<Option<[u8; 3]>>>, pub map_key: (usize, u64, usize) }
+pub struct List { pub top: f64, pub cache: HashMap<u32, Row>, pub follow_sel: bool, /** Protocol and Info supplied by Wireshark; `None` while asked for. */ pub deep: HashMap<u32, Option<(String, String)>>, pub visible: usize, pub map: crate::engine::Job<Vec<Option<[u8; 3]>>>, pub map_key: (usize, u64, usize) }
 
 /// Rule colour of one packet.
 pub fn colour(t: &Tables, i: u32, rules: &[oxshark_core::color::Rule], want: &[&'static Field]) -> Option<([u8; 3], [u8; 3])> {
@@ -22,9 +22,11 @@ impl App {
     fn row(&self, t: &Tables, i: u32) -> Row {
         let cols = &self.set.columns;
         let mut cells = vec![String::new(); cols.len()];
+        let partial = t.with(i, Mode::Columns, |cx| cx.layers.last().is_some_and(|l| l.name == "data"));
+        let deep = self.list.deep.get(&i).cloned().flatten().filter(|_| partial);
         t.with(i, Mode::Columns, |cx| for (c, o) in cols.iter().zip(&mut cells) {
             *o = match c.field.as_str() {
-                "%n" => (i + 1).to_string(), "%t" => self.time_text(t, i), "%p" => cx.protocol.into(), "%L" => t.lens(i).1.to_string(), "%i" => oxshark_core::field::escape(&cx.info),
+                "%n" => (i + 1).to_string(), "%t" => self.time_text(t, i), "%p" => deep.as_ref().map_or_else(|| cx.protocol.into(), |d| d.0.clone()), "%L" => t.lens(i).1.to_string(), "%i" => deep.as_ref().map_or_else(|| oxshark_core::field::escape(&cx.info), |d| d.1.clone()),
                 "%s" => if self.set.resolve { self.names.host(cx.src) } else { cx.src.to_string() }, "%d" => if self.set.resolve { self.names.host(cx.dst) } else { cx.dst.to_string() },
                 "%sp" => cx.sport.map_or(String::new(), |p| p.to_string()), "%dp" => cx.dport.map_or(String::new(), |p| p.to_string()), _ => continue,
             };
@@ -37,7 +39,7 @@ impl App {
                 *o = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| if n.val.is_none() { "✓".into() } else { n.val.pretty(n.field) }).collect::<Vec<_>>().join(", ");
             }
         }
-        Row { cells, color: if self.set.colorize { colour(t, i, &self.rules, &self.rule_fields) } else { None } }
+        Row { cells, partial, color: if self.set.colorize { colour(t, i, &self.rules, &self.rule_fields) } else { None } }
     }
     pub fn time_text(&self, t: &Tables, i: u32) -> String {
         use export::TimeFmt::*;
@@ -114,6 +116,8 @@ impl App {
         let eng = self.eng.clone();
         let missing: Vec<u32> = ids.iter().copied().filter(|i| !self.list.cache.contains_key(i)).collect();
         if !missing.is_empty() { match eng.s.try_read() { Ok(s) => for i in missing { if (i as usize) < s.t.pkts.len() { let r = self.row(&s.t, i); self.list.cache.insert(i, r); } }, Err(_) => ui.ctx().request_repaint() } }
+        let ask: Vec<u32> = ids.iter().copied().filter(|i| !self.list.deep.contains_key(i) && self.list.cache.get(i).is_some_and(|r| r.partial)).collect();
+        if !ask.is_empty() { self.ask_rows(ask); }
         let paint = ui.painter().with_clip_rect(body);
         let ptr = resp.hover_pos();
         for (k, id) in ids.iter().enumerate() {
