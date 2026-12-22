@@ -58,6 +58,14 @@ pub mod openflow;
 pub mod wifi;
 pub mod wpan;
 pub mod bluetooth;
+pub mod common;
+pub mod winauth;
+pub mod dcerpc;
+pub mod smb;
+pub mod smb2;
+pub mod rpc;
+pub mod storage;
+pub mod remote;
 
 pub static MODULES: &[&Module] = &[
     &frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE, &http::MODULE, &http2::MODULE, &websocket::MODULE, &media::MODULE,
@@ -66,5 +74,6 @@ pub static MODULES: &[&Module] = &[
     &stun::MODULE, &sflow::MODULE, &cflow::MODULE, &kerberos::MODULE, &ldap::MODULE, &monitor::MODULE, &netbios::MODULE, &ntp::MODULE,
     &rip::MODULE, &snmp::MODULE, &simple::MODULE, &teredo::MODULE, &tunnel::MODULE, &gtp::MODULE, &fhrp::MODULE, &pim::MODULE,
     &ospf::MODULE, &bgp::MODULE, &isis::MODULE, &rsvp::MODULE, &exported::MODULE, &l2ctl::MODULE, &ptp::MODULE, &openflow::MODULE,
-    &wifi::MODULE, &wpan::MODULE, &bluetooth::MODULE,
+    &wifi::MODULE, &wpan::MODULE, &bluetooth::MODULE, &winauth::MODULE, &dcerpc::MODULE, &smb::MODULE, &smb2::MODULE, &rpc::MODULE,
+    &storage::MODULE, &remote::MODULE,
 ];

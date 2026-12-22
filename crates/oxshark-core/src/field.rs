@@ -124,7 +124,6 @@ impl<'a> Value<'a> {
             Value::S(s) => Cow::Borrowed(s),
             Value::U(v) => Cow::Owned(match f.disp {
                 Disp::Hex(w) | Disp::HexDec(w) => format!("0x{:0w$x}", v, w = w as usize),
-                Disp::Oct => format!("0{v:o}"),
                 _ => v.to_string(),
             }),
             Value::I(v) => Cow::Owned(v.to_string()),
