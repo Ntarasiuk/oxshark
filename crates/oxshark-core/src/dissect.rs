@@ -386,7 +386,7 @@ impl<'a> Cx<'a> {
                 label!(self, n, "[Malformed Packet: {name}]");
                 self.depth = 1;
                 self.expert(Sev::Error, "Malformed", "Malformed Packet (Exception occurred)");
-                if self.wants_info() { self.info.push_str(" [Malformed Packet]"); }
+                if self.wants_info() { self.info.push_str("[Malformed Packet]"); }
             }
         }
         self.depth = d; self.layer_no = l;
