@@ -23,7 +23,7 @@ enum Engine {
 struct Args {
     #[command(subcommand)]
     cmd: Option<Cmd>,
-    #[arg(long, action = clap::ArgAction::Help)]
+    #[arg(short = 'h', long, action = clap::ArgAction::Help, global = true)]
     help: Option<bool>,
     /// Capture file to read ("-" for stdin). A bare argument works too.
     #[arg(short = 'r', value_name = "FILE")]
