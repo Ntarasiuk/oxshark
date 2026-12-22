@@ -52,6 +52,8 @@ pub const CMDS: &[(&str, &str, Cmd, Option<Ks>)] = &[
     ("Telephony", "VoIP calls", Cmd::Sip, None), ("Telephony", "RTP streams", Cmd::Rtp, None),
 ];
 
+/// Above this many packets Wireshark's helper starts only when asked, as it must read the whole file.
+const AUTO_DEEP: usize = 300_000;
 pub struct Win { id: u64, open: bool, tool: Box<dyn Tool> }
 #[derive(Default)]
 struct Shot { out: Option<PathBuf>, select: Option<u32>, filter: Option<String>, cmds: Vec<String>, wait: f32, sent: bool, light: bool, since: Option<std::time::Instant>, ready: bool }
@@ -61,7 +63,7 @@ pub struct App {
     pub view: Option<Arc<View>>, deep_ids: Option<Vec<u32>>, pub sort: Option<(usize, bool)>, sorted: Job<Vec<u32>>, pub filter: String, applied: String, ferr: Option<filter::FilterError>, fmsg: Option<String>, fpend: bool, comp: palette::Complete, focus_filter: bool,
     pub sel: Option<u32>, hist: Vec<u32>, hpos: usize, pub marked: BTreeSet<u32>, pub ignored: BTreeSet<u32>, pub timeref: BTreeSet<u32>,
     pub list: list::List, pub detail: detail::Detail, pub focus: Focus, pub stick: bool, wins: Vec<Win>, next: u64, pal: Option<palette::Palette>,
-    file: Option<PathBuf>, deep_file: Option<PathBuf>, temp: Vec<PathBuf>, deep: Option<Deep>, taps: Vec<(String, String)>, last_cap: Vec<live::Options>, total: usize, gen: u64, tick: std::time::Instant, devs: Job<Result<Vec<live::Device>, String>>, errors: Vec<String>, dirty: bool, quit: bool, started: bool, job: Job<Result<String, String>>, status: String, shot: Shot,
+    file: Option<PathBuf>, deep_file: Option<PathBuf>, temp: Vec<PathBuf>, deep: Option<Deep>, taps: Vec<(String, String)>, last_cap: Vec<live::Options>, vdone: bool, total: usize, gen: u64, tick: std::time::Instant, devs: Job<Result<Vec<live::Device>, String>>, errors: Vec<String>, dirty: bool, quit: bool, started: bool, job: Job<Result<String, String>>, status: String, shot: Shot,
 }
 
 pub fn filter_menu(ui: &mut Ui, f: &str, act: &mut Vec<Action>) {
@@ -80,7 +82,7 @@ impl App {
         let mut set = if shot.out.is_some() { Settings::default() } else { Settings::load("") };
         if shot.light { set.dark = false; }
         fonts(&cc.egui_ctx); apply(&cc.egui_ctx, set.dark);
-        let mut app = App { eng: Engine::new(&cc.egui_ctx, Default::default()), rules: vec![], rule_fields: vec![], names: Arc::new(Names::load()), learn: Job::default(), profile: String::new(), view: None, deep_ids: None, sort: None, sorted: Job::default(), filter: String::new(), applied: String::new(), ferr: None, fmsg: None, fpend: false, comp: Default::default(), focus_filter: false, sel: None, hist: vec![], hpos: 0, marked: Default::default(), ignored: Default::default(), timeref: Default::default(), list: Default::default(), detail: Default::default(), focus: Focus::List, stick: true, wins: vec![], next: 1, pal: None, file: None, deep_file: None, temp: vec![], deep: None, taps: vec![], last_cap: vec![], total: 0, gen: 0, tick: std::time::Instant::now(), devs: Job::default(), errors: vec![], dirty: false, quit: false, started: false, job: Job::default(), status: String::new(), shot, set };
+        let mut app = App { eng: Engine::new(&cc.egui_ctx, Default::default()), rules: vec![], rule_fields: vec![], names: Arc::new(Names::load()), learn: Job::default(), profile: String::new(), view: None, deep_ids: None, sort: None, sorted: Job::default(), filter: String::new(), applied: String::new(), ferr: None, fmsg: None, fpend: false, comp: Default::default(), focus_filter: false, sel: None, hist: vec![], hpos: 0, marked: Default::default(), ignored: Default::default(), timeref: Default::default(), list: Default::default(), detail: Default::default(), focus: Focus::List, stick: true, wins: vec![], next: 1, pal: None, file: None, deep_file: None, temp: vec![], deep: None, taps: vec![], last_cap: vec![], vdone: true, total: 0, gen: 0, tick: std::time::Instant::now(), devs: Job::default(), errors: vec![], dirty: false, quit: false, started: false, job: Job::default(), status: String::new(), shot, set };
         app.recolor();
         if let Some(p) = open { app.open(&cc.egui_ctx, &p); }
         app
@@ -129,7 +131,7 @@ impl App {
     fn apply_filter(&mut self) {
         let f = self.filter.trim().to_string();
         if let Some(v) = self.view.take() { v.cancel.store(true, Relaxed); }
-        self.deep_ids = None; self.sorted = Job::default(); self.fmsg = None; self.fpend = false; self.applied = f.clone(); self.comp.close();
+        self.deep_ids = None; self.sorted = Job::default(); self.fmsg = None; self.fpend = false; self.applied = f.clone(); self.comp.close(); self.vdone = false;
         if !f.is_empty() { self.set.history.retain(|h| *h != f); self.set.history.insert(0, f.clone()); self.set.history.truncate(40); }
         match filter::compile(&f) {
             Ok(None) => self.ferr = None,
@@ -140,7 +142,7 @@ impl App {
         self.list.follow_sel = true; self.list.map_key = Default::default(); if let Some((c, d)) = self.sort { self.resort(c, d); }
     }
     fn deep(&mut self) -> Option<&Deep> {
-        if self.set.deep == DeepMode::Never || self.eng.growing() || !compat::Sharkd::available() { return None; }
+        if self.set.deep == DeepMode::Never || self.eng.growing() || !compat_ok() { return None; }
         if self.deep.is_none() {
             if self.deep_file.is_none() && self.total > 0 {
                 let p = std::env::temp_dir().join(format!("oxshark-live-{}-{}.pcapng", std::process::id(), self.next)); self.next += 1;
@@ -180,7 +182,7 @@ impl App {
         let Some(id) = self.sel else { return }; let v = PacketView::native(&self.eng.s.read().unwrap().t, id); let part = v.partial;
         let same = self.detail.pkt == Some(id) && self.detail.v.engine == "Wireshark"; if same { return; }
         self.detail.set(id, v); self.detail.waiting = false;
-        if (self.set.deep == DeepMode::Always || part) && self.deep().is_some_and(|d| d.tx.send(Ask::View(id)).is_ok()) { self.detail.waiting = true; }
+        if (self.set.deep == DeepMode::Always || part && (self.deep.is_some() || self.total <= AUTO_DEEP)) && self.deep().is_some_and(|d| d.tx.send(Ask::View(id)).is_ok()) { self.detail.waiting = true; }
     }
     fn reindex(&mut self, ctx: &egui::Context) {
         let (e, p, ig) = (self.eng.clone(), self.prefs(), self.ignored.clone()); e.loading.store(true, Relaxed); let ctx = ctx.clone(); self.deep = None;
@@ -282,6 +284,7 @@ impl App {
             if self.started { let e = self.eng.clone(); self.learn.run(ctx, move || { let mut n = Names::load(); let s = e.s.read().unwrap(); n.learn(&s.t, &s.t.all()); n }); if self.sel.is_none() && self.total > 0 && !self.stick { act.push(Action::Select(0)); } } }
         // Rows may gain information (reassembly, responses) as later packets arrive.
         if self.eng.growing() && self.tick.elapsed().as_millis() > 1000 { self.tick = std::time::Instant::now(); self.list.cache.clear(); if self.detail.pkt.is_some() { self.load_detail(); } }
+        let done = !self.fpend && self.view.as_ref().is_none_or(|v| v.done.load(Relaxed)); if done && !self.vdone { for w in &mut self.wins { w.tool.stale(); } } self.vdone = done;
         let mut got = vec![]; if let Some(d) = &self.deep { while let Ok(r) = d.rx.try_recv() { got.push(r); } }
         for r in got { match r {
             Reply::View(i, v) => { self.detail.waiting = false; if self.sel == Some(i) && !v.items.is_empty() { self.detail.set(i, *v); } }
@@ -326,6 +329,7 @@ impl App {
             if self.job.busy() { ui.spinner(); }
             ui.colored_label(p.muted, &self.status);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let (Some(i), true) = (self.sel, self.detail.v.partial && !self.detail.waiting && self.set.deep != DeepMode::Never && compat_ok()) { if ui.small_button("Decode with Wireshark").clicked() && self.deep().is_some_and(|d| d.tx.send(Ask::View(i)).is_ok()) { self.detail.waiting = true; } }
                 if self.detail.pkt.is_some() { ui.colored_label(p.muted, if self.detail.waiting { "asking Wireshark…" } else if self.detail.v.engine == "Wireshark" { "decoded by Wireshark" } else if self.detail.v.partial { "partly decoded" } else { "decoded by oxshark" }); }
                 if let Some(i) = self.detail.sel.and_then(|s| self.detail.v.items.get(s)) { ui.label(egui::RichText::new(format!("{}  {} bytes", i.name, i.len)).font(mono(11.5))); }
                 if !self.profile.is_empty() { ui.colored_label(p.muted, &self.profile); }
@@ -339,11 +343,11 @@ impl App {
             ui.columns(2, |c| {
                 c[0].heading("Recent captures"); c[0].add_space(6.0); if self.set.recent.is_empty() { c[0].colored_label(p.muted, "Nothing opened yet."); }
                 for r in &self.set.recent { let size = std::fs::metadata(r).map(|m| m.len()); let b = c[0].add_enabled(size.is_ok(), egui::Button::new(r.file_name().unwrap_or_default().to_string_lossy()).frame(false)).on_hover_text(r.display().to_string()); if b.clicked() { act.push(Action::Open(r.clone())); } }
-                c[0].add_space(8.0); if c[0].button("Open a capture…").clicked() { act.push(Action::Cmd(Cmd::Open)); }
+                c[0].add_space(8.0); c[0].horizontal(|ui| if ui.button("Open a capture…").clicked() { act.push(Action::Cmd(Cmd::Open)); });
                 c[1].heading("Capture from"); c[1].add_space(6.0);
-                match &self.devs.val { None => { c[1].spinner(); } Some(Err(e)) => { c[1].colored_label(p.bad, e); } Some(Ok(v)) => { let best = live::default_device(v).map(|d| d.name.clone()); let mut v: Vec<_> = v.iter().filter(|d| d.up && (d.extcap.is_some() || !d.addrs.is_empty())).collect(); v.sort_by_key(|d| Some(&d.name) != best.as_ref());
+                match &self.devs.val { None => { c[1].spinner(); } Some(Err(e)) => { c[1].colored_label(p.bad, e); } Some(Ok(v)) => { let best = live::default_device(v).map(|d| d.name.clone()); let mut v: Vec<_> = v.iter().filter(|d| d.up && (d.extcap.is_some() || d.addrs.iter().any(|a| a.contains('.')))).collect(); v.sort_by_key(|d| Some(&d.name) != best.as_ref());
                     for d in v { c[1].horizontal(|ui| { if ui.button(egui::RichText::new(&d.name).font(mono(12.5))).clicked() { self.set.iface = vec![d.name.clone()]; act.push(Action::Capture(vec![tools::options(&self.set, d, "")])); } ui.colored_label(p.muted, if d.desc.is_empty() { d.addrs.iter().find(|a| a.contains('.')).cloned().unwrap_or_default() } else { d.desc.clone() }); }); } } }
-                c[1].add_space(8.0); if c[1].button("Capture options…").clicked() { act.push(Action::Cmd(Cmd::CapOptions)); }
+                c[1].add_space(8.0); c[1].horizontal(|ui| if ui.button("Capture options…").clicked() { act.push(Action::Cmd(Cmd::CapOptions)); });
             });
             ui.add_space(28.0); for (l, c) in [("Every command and field", Cmd::Palette), ("Filter bar", Cmd::FocusFilter), ("Find packet", Cmd::Find)] { if let Some(s) = CMDS.iter().find(|x| x.2 == c).and_then(|x| x.3) { ui.horizontal(|ui| { ui.label(egui::RichText::new(ui.ctx().format_shortcut(&s)).font(mono(12.0))); ui.colored_label(p.muted, l); }); } }
         }); }); });
@@ -380,7 +384,7 @@ impl eframe::App for App {
         { let shown = || self.shown_ids(); let p = pal(self.set.dark);
           for w in &mut wins { let mut open = w.open; let sz = w.tool.size();
             egui::Window::new(w.tool.title()).id(egui::Id::unique(("tool", w.id))).open(&mut open).default_size(sz).default_pos(egui::pos2(110.0 + (w.id % 6) as f32 * 26.0, 90.0 + (w.id % 6) as f32 * 26.0)).show(&ctx, |ui| { if sz[1] > 200.0 { ui.set_min_size(egui::vec2(260.0, 120.0)); }
-                w.tool.ui(ui, &mut tools::Env { eng: &self.eng, p, act: &mut act, names: self.names.clone(), set: &mut set, shown: &shown, deep: self.deep.as_ref(), taps: &self.taps }) });
+                w.tool.ui(ui, &mut tools::Env { eng: &self.eng, p, act: &mut act, names: self.names.clone(), set: &mut set, shown: &shown, deep: self.deep.as_ref(), taps: &self.taps, ready: !self.fpend && !self.eng.loading.load(Relaxed) && self.view.as_ref().is_none_or(|v| v.done.load(Relaxed) || self.eng.growing()) }) });
             w.open = open && !w.tool.done(); } }
         if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.comp.visible() && self.pal.is_none() { wins.pop(); }
         let edited = set.keylog != self.set.keylog || set.colors != self.set.colors || set.resolve != self.set.resolve; if set.resolve != self.set.resolve { self.list.cache.clear(); }
@@ -394,6 +398,8 @@ impl eframe::App for App {
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.eng.stop.store(true, Relaxed); self.store(); for t in &self.temp { let _ = std::fs::remove_file(t); } }
 }
+
+fn compat_ok() -> bool { static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *OK.get_or_init(compat::Sharkd::available) }
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();

@@ -81,7 +81,7 @@ impl App {
                 ui.separator();
                 for (t, f) in [("Source port", "%sp"), ("Destination port", "%dp"), ("Stream", "tcp.stream"), ("Server name", "tls.handshake.extensions_server_name")] { if ui.button(format!("Add {t}")).clicked() { act.push(Action::Column(t.into(), f.into())); ui.close(); } }
             });
-            let mark = match self.sort { Some((c, d)) if c == i => if d { " ⏷" } else { " ⏶" }, _ => "" };
+            let mark = match self.sort { Some((c, d)) if c == i => if d { " ↓" } else { " ↑" }, _ => "" };
             ui.painter().with_clip_rect(r).text(r.left_center() + egui::vec2(8.0, 0.0), Align2::LEFT_CENTER, format!("{}{mark}", self.set.columns[i].title), prop(12.0), if h.hovered() { p.text } else { p.muted });
             x += w;
         }

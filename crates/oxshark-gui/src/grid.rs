@@ -51,7 +51,7 @@ impl Grid {
                 h.1 = (h.1 + g.drag_delta().x).max(30.0);
                 let resp = ui.interact(r.shrink2(egui::vec2(4.0, 0.0)), ui.scope_id().with(("gh", i)), Sense::click());
                 if resp.clicked() { self.sort = Some(match self.sort { Some((c, d)) if c == i => (i, !d), _ => (i, true) }); resort = true; }
-                let mark = match self.sort { Some((c, d)) if c == i => if d { " ⏷" } else { " ⏶" }, _ => "" };
+                let mark = match self.sort { Some((c, d)) if c == i => if d { " ↓" } else { " ↑" }, _ => "" };
                 ui.painter().with_clip_rect(r).text(r.left_center() + egui::vec2(6.0, 0.0), Align2::LEFT_CENTER, format!("{}{mark}", h.0), prop(12.0), if resp.hovered() { p.text } else { p.muted });
                 x += h.1;
             }

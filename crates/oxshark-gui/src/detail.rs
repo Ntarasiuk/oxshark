@@ -100,7 +100,7 @@ impl App {
     pub fn hex_ui(&mut self, ui: &mut Ui) {
         let p = pal(self.set.dark);
         ui.painter().rect_filled(ui.available_rect_before_wrap(), 0.0, p.bg);
-        if self.detail.v.sources.is_empty() { return; }
+        if self.detail.v.sources.is_empty() { ui.take_available_space(); return; }
         if self.detail.v.sources.len() > 1 { egui::ScrollArea::horizontal().id_salt("srcs").show(ui, |ui| ui.horizontal(|ui| for (i, s) in self.detail.v.sources.iter().enumerate() { if ui.selectable_label(self.detail.src == i, format!("{} ({})", s.0, s.1.len())).clicked() { self.detail.src = i; self.detail.sel = None; } })); }
         let src = self.detail.src.min(self.detail.v.sources.len() - 1);
         let n = self.detail.v.sources[src].1.len();

@@ -6,10 +6,11 @@ use oxshark_core::{capture::live, color::Rule, follow, names::Names, objects, st
 use std::sync::Arc;
 
 /// What a tool window may touch.
-pub struct Env<'a> { pub eng: &'a Arc<Engine>, pub p: Palette, pub act: &'a mut Vec<Action>, pub names: Arc<Names>, pub set: &'a mut Settings, pub shown: &'a dyn Fn() -> Option<Vec<u32>>, pub deep: Option<&'a Deep>, pub taps: &'a [(String, String)] }
+pub struct Env<'a> { pub eng: &'a Arc<Engine>, pub p: Palette, pub act: &'a mut Vec<Action>, pub names: Arc<Names>, pub set: &'a mut Settings, pub shown: &'a dyn Fn() -> Option<Vec<u32>>, pub deep: Option<&'a Deep>, pub taps: &'a [(String, String)], /** False while a filter is still running. */ pub ready: bool }
 impl Env<'_> {
     /// Runs `g` over the displayed (or all) packets on a worker thread.
     fn job<T: Send + 'static>(&self, ctx: &egui::Context, j: &mut Job<T>, all: bool, g: impl FnOnce(&Tables, &[u32]) -> T + Send + 'static) {
+        if !all && !self.ready { return ctx.request_repaint(); }
         let ids = if all { None } else { (self.shown)() }; let e = self.eng.clone();
         j.run(ctx, move || { let s = e.s.read().unwrap(); let ids = ids.unwrap_or_else(|| s.t.all()); g(&s.t, &ids) });
     }
@@ -178,11 +179,11 @@ impl Tool for Io {
         egui::Grid::new("ios").num_columns(7).show(ui, |ui| {
             for (i, s) in self.series.iter_mut().enumerate() {
                 let mut ch = false;
-                ui.checkbox(&mut s.on, ""); ui.colored_label(HUES[i % 6], "■"); ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(130.0));
-                ch |= ui.add(egui::TextEdit::singleline(&mut s.filter).hint_text("Display filter").font(mono(12.0)).desired_width(260.0)).lost_focus();
+                ui.checkbox(&mut s.on, ""); ui.colored_label(HUES[i % 6], "■"); ui.add_sized([130.0, 20.0], egui::TextEdit::singleline(&mut s.name));
+                ch |= ui.add_sized([270.0, 20.0], egui::TextEdit::singleline(&mut s.filter).hint_text("Display filter").font(mono(12.0))).lost_focus();
                 egui::ComboBox::from_id_salt(("agg", i)).selected_text(format!("{:?}", s.agg)).show_ui(ui, |ui| for a in [Agg::Packets, Agg::Bytes, Agg::Bits, Agg::Sum, Agg::Avg, Agg::Min, Agg::Max, Agg::Count] { ch |= ui.selectable_value(&mut s.agg, a, format!("{a:?}")).changed(); });
                 let need = !matches!(s.agg, Agg::Packets | Agg::Bytes | Agg::Bits);
-                ch |= ui.add_enabled(need, egui::TextEdit::singleline(&mut s.field).hint_text("Field").font(mono(12.0)).desired_width(150.0)).lost_focus();
+                ch |= ui.add_enabled_ui(need, |ui| ui.add_sized([140.0, 20.0], egui::TextEdit::singleline(&mut s.field).hint_text("Field").font(mono(12.0))).lost_focus()).inner;
                 ui.horizontal(|ui| { ui.checkbox(&mut s.bars, "Bars"); if ui.button("Remove").clicked() { del = Some(i); } });
                 ui.end_row();
                 if ch { s.job = Job::default(); }
@@ -195,7 +196,7 @@ impl Tool for Io {
         if let Some(i) = del { self.series.remove(i); }
         for s in &self.series { if let Some(Err(m)) = &s.job.val { ui.colored_label(e.p.bad, format!("{}: {m}", s.name)); } }
         let log = self.log; let y = |v: f64| if log { v.max(0.0).ln_1p() / std::f64::consts::LN_10 } else { v };
-        let r = Plot::new("io").legend(Legend::default()).x_axis_label("Seconds").allow_scroll(false).y_axis_formatter(move |m, _| { let v = if log { 10f64.powf(m.value) - 1.0 } else { m.value }; if v >= 1e9 { format!("{:.1}G", v / 1e9) } else if v >= 1e6 { format!("{:.1}M", v / 1e6) } else if v >= 1e4 { format!("{:.0}k", v / 1e3) } else { format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').into() } }).show(ui, |pu| {
+        let r = Plot::new("io").grid_color(e.p.muted.gamma_multiply(0.35)).include_y(0.0).legend(Legend::default()).x_axis_label("Seconds").allow_scroll(false).y_axis_formatter(move |m, _| { let v = if log { 10f64.powf(m.value) - 1.0 } else { m.value }; if v >= 1e9 { format!("{:.1}G", v / 1e9) } else if v >= 1e6 { format!("{:.1}M", v / 1e6) } else if v >= 1e4 { format!("{:.0}k", v / 1e3) } else { format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').into() } }).show(ui, |pu| {
             for (i, s) in self.series.iter().enumerate().filter(|s| s.1.on) { let Some(Ok(d)) = &s.job.val else { continue };
                 if s.bars { pu.bar_chart(BarChart::new(&s.name, d.iter().enumerate().map(|(k, v)| Bar::new((k as f64 + 0.5) * self.secs, y(*v)).width(self.secs)).collect()).color(HUES[i % 6])); }
                 else { pu.line(Line::new(&s.name, d.iter().enumerate().map(|(k, v)| [k as f64 * self.secs, y(*v)]).collect::<PlotPoints>()).color(HUES[i % 6]).width(1.5)); } }
@@ -221,7 +222,7 @@ impl Tool for TcpG {
         if self.job.val.is_none() { if !self.job.busy() { let (s, d) = (self.stream, self.dir); e.job(ui.ctx(), &mut self.job, true, move |t, _| stats::tcp_graph(t, s, d)); } return spin(ui); }
         let Some(Some(g)) = &self.job.val else { ui.colored_label(e.p.muted, "No such stream."); return };
         let pts = |v: &[(f64, f64)]| v.iter().map(|p| [p.0, p.1]).collect::<PlotPoints>();
-        let r = Plot::new(("tcpg", self.kind)).legend(Legend::default()).x_axis_label("Seconds").y_axis_label(["Relative sequence number", "Bits per second", "Milliseconds", "Bytes"][self.kind]).allow_scroll(false).show(ui, |pu| {
+        let r = Plot::new(("tcpg", self.kind)).grid_color(e.p.muted.gamma_multiply(0.35)).legend(Legend::default()).x_axis_label("Seconds").y_axis_label(["Relative sequence number", "Bits per second", "Milliseconds", "Bytes"][self.kind]).allow_scroll(false).show(ui, |pu| {
             match self.kind {
                 0 => {
                     for (re, n, c) in [(false, "Segments", HUES[0]), (true, "Retransmissions", Color32::from_rgb(0xe0, 0x4f, 0x4f))] { pu.points(Points::new(n, g.segs.iter().filter(|s| s.3 == re).map(|s| [s.0, s.1 + s.2]).collect::<PlotPoints>()).radius(2.0).color(c)); }
@@ -305,7 +306,7 @@ impl Tool for Flow {
                     pt.text(r.left_center() + egui::vec2(6.0, 0.0), Align2::LEFT_CENTER, format!("{:.6}", x.t), mono(11.0), e.p.muted);
                     for i in 0..hosts.len() { pt.vline(cx(i), r.y_range(), Stroke::new(1.0, e.p.line)); }
                     let y = r.bottom() - 6.0; let c = HUES[x.from % 6];
-                    if x.from != x.to { pt.arrow(egui::pos2(cx(x.from), y), egui::vec2(cx(x.to) - cx(x.from), 0.0), Stroke::new(1.3, c)); }
+                    if x.from != x.to { let (a, b) = (cx(x.from), cx(x.to)); let s = (b - a).signum() * 7.0; pt.hline(a.min(b)..=a.max(b), y, Stroke::new(1.3, c)); pt.add(egui::Shape::convex_polygon(vec![egui::pos2(b, y), egui::pos2(b - s, y - 3.5), egui::pos2(b - s, y + 3.5)], c, Stroke::NONE)); }
                     let mid = (cx(x.from) + cx(x.to)) / 2.0; pt.text(egui::pos2(mid, y - 2.0), Align2::CENTER_BOTTOM, format!("{} {} → {}", x.proto, x.ports.0, x.ports.1), mono(10.5), e.p.text);
                     let info: String = x.info.chars().take(120).collect(); pt.text(egui::pos2(r.left() + x0 + hosts.len() as f32 * W, r.center().y), Align2::LEFT_CENTER, info, prop(12.0), e.p.muted); }
             });
