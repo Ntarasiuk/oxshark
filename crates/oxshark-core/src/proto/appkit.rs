@@ -47,6 +47,14 @@ impl<'a> Cx<'a> {
     pub fn meta_u64(&self, f: &'static Field) -> Option<u64> {
         self.pdu?.meta.as_ref()?.kv.iter().find_map(|(k, v)| match v { Val::U(x) if std::ptr::eq(*k, f) => Some(*x), _ => None })
     }
+    /// Runs `f` for a packet quoted inside another one, leaving the columns and addresses as they were.
+    pub fn quoted(&mut self, f: impl FnOnce(&mut Self)) {
+        let save = (self.src, self.dst, self.protocol, self.info.clone(), self.sport, self.dport, self.nflow);
+        let (d, s, p) = (self.depth, self.stream.take(), self.pdu.take());
+        f(self);
+        (self.src, self.dst, self.protocol, self.info, self.sport, self.dport, self.nflow) = save;
+        (self.depth, self.stream, self.pdu) = (d, s, p);
+    }
     pub fn over(&self, names: &[&str]) -> bool { self.layers.last().is_some_and(|l| names.contains(&l.name)) }
 }
 
