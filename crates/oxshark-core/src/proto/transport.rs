@@ -292,11 +292,13 @@ pub fn run_pdu<'a>(cx: &mut Cx<'a>, p: &'a Pdu, d: Option<&'static Dissector>, b
     let save = cx.pdu.replace(p);
     match d { Some(d) => cx.call(d.run, b), None => cx.data(b) }
     if let Some(m) = &p.meta {
-        for i in &m.inner {
+        for (k, i) in m.inner.iter().enumerate() {
             let b = cx.source(i.name, &i.data);
             let outer = std::mem::take(&mut cx.info);
             run_pdu(cx, &i.pdu, i.proto, b);
             if cx.info.is_empty() { cx.info = outer; }
+            // Several messages in one record are all listed; the first replaces the record's own summary.
+            else if k > 0 && !outer.is_empty() { cx.info.insert_str(0, ", "); cx.info.insert_str(0, &outer); }
         }
     }
     cx.pdu = save;
