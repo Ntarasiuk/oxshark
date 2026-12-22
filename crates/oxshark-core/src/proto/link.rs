@@ -445,7 +445,7 @@ fn lldp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
             0 => { cx.close(); break; }
             1 | 2 => {
                 let s = cx.be(if t == 1 { &LLDP_CH_SUB } else { &LLDP_PORT_SUB }, v, 0, 1)?;
-                if (t == 1 && s == 4) || (t == 2 && s == 3) { let m = cx.mac(if t == 1 { &LLDP_CH_MAC } else { &LLDP_PORT_MAC }, v, 1)?; info_add!(cx, "{}{} ", if t == 1 { "MA/" } else { "MA/" }, mac_str(&m)); }
+                if (t == 1 && s == 4) || (t == 2 && s == 3) { let m = cx.mac(if t == 1 { &LLDP_CH_MAC } else { &LLDP_PORT_MAC }, v, 1)?; info_add!(cx, "MA/{} ", mac_str(&m)); }
                 else { let x = cx.str(if t == 1 { &LLDP_CH_ID } else { &LLDP_PORT_ID }, v, 1, v.len().saturating_sub(1))?; info_add!(cx, "{}{x} ", if s == 5 && t == 2 { "IN/" } else { "LA/" }); }
             }
             3 => { let s = cx.be(&LLDP_TTL, v, 0, 2)?; info_add!(cx, "{s} "); }

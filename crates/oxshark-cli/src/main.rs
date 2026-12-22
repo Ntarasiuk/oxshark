@@ -133,6 +133,8 @@ enum Cmd {
     Info { files: Vec<PathBuf>, #[arg(long)] json: bool },
     /// Copy a capture while changing it.
     Edit(tools::Edit),
+    /// Turn a text hex dump into a capture.
+    Import { file: PathBuf, #[arg(short = 'w', value_name = "FILE")] out: PathBuf, /** Link-layer type number; 1 is Ethernet. */ #[arg(short = 'l', default_value_t = 1)] link: u16, /** Wrap each packet in Ethernet, IPv4 and UDP headers with these ports. */ #[arg(long, value_name = "SRC,DST")] udp: Option<String> },
     /// Merge captures by timestamp.
     Merge { #[arg(short = 'w', value_name = "FILE")] out: PathBuf, files: Vec<PathBuf>, /** Append in argument order instead. */ #[arg(short = 'a')] append: bool },
 }
@@ -246,6 +248,7 @@ fn run() -> Result<()> {
     match a.cmd.take() {
         Some(Cmd::Info { files, json }) => return tools::info(&files, json),
         Some(Cmd::Edit(e)) => return tools::edit(&e),
+        Some(Cmd::Import { file, out, link, udp }) => return tools::import(&file, &out, link, udp.as_deref()),
         Some(Cmd::Merge { out, files, append }) => return tools::merge(&out, &files, append),
         None => {}
     }

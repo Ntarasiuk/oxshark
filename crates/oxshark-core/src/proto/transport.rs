@@ -184,7 +184,7 @@ fn tcp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
         cx.open();
         cx.flags(b, 12, 2, &[(&F_RES, 0xe00), (&F_AE, 0x100), (&F_CWR, 0x80), (&F_ECE, 0x40), (&F_URG, 0x20), (&F_ACK, 0x10), (&F_PSH, 8), (&F_RST, 4), (&F_SYN, 2), (&F_FIN, 1)])?;
         if cx.interest.is_none_or(|i| i.iter().any(|f| std::ptr::eq(*f, &F_STR))) {
-            let mut s = String::from("·······"); s.truncate(0);
+            let mut s = String::new();
             for (i, c) in "RRRACEUAPRSF".chars().enumerate() { s.push(if fl >> (11 - i) & 1 == 1 { c } else { '·' }); }
             let s = cx.arena.alloc_str(&s); cx.gen(&F_STR, Value::S(s));
         }
@@ -217,9 +217,9 @@ fn tcp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
             if a.acks != u32::MAX || a.flags != 0 || s.irtt.is_some() || plen > 0 {
                 let i = cx.gen(&AN, Value::None); let _ = i;
                 cx.open();
-                if let Some(r) = s.irtt { cx.gen(&AN_IRTT, Value::D(r)); }
+                if let Some(r) = s.irtt.filter(|_| fl & 0x12 != 2) { cx.gen(&AN_IRTT, Value::D(r)); }
                 if a.acks != u32::MAX && a.flags & an::DUP_ACK == 0 { cx.gen(&AN_ACKS, Value::U(a.acks as u64 + 1)); cx.gen(&AN_RTT, Value::D(a.ack_rtt as i64)); }
-                if a.in_flight > 0 { cx.gen(&AN_BIF, Value::U(a.in_flight as u64)); }
+                if a.in_flight > 0 && fl & 2 == 0 { cx.gen(&AN_BIF, Value::U(a.in_flight as u64)); }
                 if a.flags != 0 {
                     cx.gen(&AN_FLAGS, Value::None); cx.open();
                     for (m, f) in AN_NODES { if a.flags & m != 0 {

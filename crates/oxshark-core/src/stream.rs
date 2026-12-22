@@ -216,7 +216,7 @@ impl Stream {
 
         if syn { me.isn = Some(f.seq); me.wscale = f.wscale; self.completeness |= if ack { 2 } else { 1 }; }
         else { me.isn.get_or_insert(f.seq.wrapping_sub(1)); }
-        if ack && !syn { self.completeness |= 4; peer.isn.get_or_insert(f.ack.wrapping_sub(1)); }
+        if ack && !syn { if len == 0 { self.completeness |= 4; } peer.isn.get_or_insert(f.ack.wrapping_sub(1)); }
         if len > 0 { self.completeness |= 8; }
         if fin { self.completeness |= 16; }
         if rst { self.completeness |= 32; }

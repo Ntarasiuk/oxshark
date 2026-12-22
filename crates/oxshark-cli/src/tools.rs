@@ -182,3 +182,38 @@ pub fn merge(out: &Path, files: &[PathBuf], append: bool) -> Result<()> {
     eprintln!("{} packets from {} files", capture::writer::merge(out, files, append)?, files.len());
     Ok(())
 }
+
+/// Reads `offset  hex bytes` lines as printed by `od -Ax -tx1`, `xxd -g1`, `hexdump -C` or `oxshark -x`.
+pub fn import(file: &Path, out: &Path, link: u16, udp: Option<&str>) -> Result<()> {
+    let text = std::fs::read_to_string(file)?;
+    let mut pk: Vec<Vec<u8>> = vec![];
+    for l in text.lines() {
+        let Some((off, rest)) = l.trim_start().split_once(|c: char| c == ' ' || c == ':' || c == '\t') else { continue };
+        let Ok(off) = usize::from_str_radix(off, 16) else { continue };
+        if off == 0 { pk.push(vec![]); }
+        let Some(p) = pk.last_mut() else { continue };
+        if off > p.len() { bail!("packet {}: bytes are missing before offset {off:x}", pk.len()); }
+        p.truncate(off);
+        // Two or more spaces end the hex column once a full row was read, so ASCII is not parsed.
+        for w in rest.split(' ').filter(|w| !w.is_empty()).take(16) {
+            match (w.len(), u8::from_str_radix(w, 16)) { (2, Ok(b)) => p.push(b), _ => break }
+        }
+    }
+    pk.retain(|p| !p.is_empty());
+    if pk.is_empty() { bail!("no packets found: each line needs a hex offset followed by hex bytes"); }
+    if let Some(u) = udp {
+        let (s, d) = u.split_once(',').context("ports look like 5000,53")?; let (s, d): (u16, u16) = (s.trim().parse()?, d.trim().parse()?);
+        for p in &mut pk {
+            let n = p.len() as u16; if p.len() > 65507 { bail!("packet too long for UDP"); }
+            let mut h = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 0x45, 0]; h.extend((n + 28).to_be_bytes()); h.extend([0, 0, 0x40, 0, 64, 17, 0, 0, 10, 1, 1, 1, 10, 2, 2, 2]);
+            let sum: u32 = h[14..34].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]]) as u32).sum(); let c = !((sum & 0xffff) + (sum >> 16)) as u16; h[24..26].copy_from_slice(&c.to_be_bytes());
+            h.extend(s.to_be_bytes()); h.extend(d.to_be_bytes()); h.extend((n + 8).to_be_bytes()); h.extend([0, 0]); h.append(p); *p = h;
+        }
+    }
+    let mut w = Writer::new(create(out)?, Format::from_path(out), &[capture::Iface { link: if udp.is_some() { 1 } else { link }, snaplen: 262144, ..Default::default() }])?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as i64;
+    for (i, p) in pk.iter().enumerate() { w.packet(now + i as i64 * 1000, 0, p.len() as u32, p, &[])?; }
+    w.flush()?;
+    eprintln!("{} packets written", pk.len());
+    Ok(())
+}

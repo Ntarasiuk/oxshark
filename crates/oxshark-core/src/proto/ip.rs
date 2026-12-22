@@ -403,12 +403,12 @@ fn igmp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     if t == 0x22 {
         info!(cx, "Membership Report");
         let n = cx.be(&IGMP_NREC, b, 6, 2)?; let mut o = 8;
-        for i in 0..n {
+        for _ in 0..n {
             let ns = b.be16(o + 2)? as usize; let rt = b.u8(o)?;
             let g: [u8; 4] = b.arr(o + 4)?;
             text!(cx, b, o, 8 + ns * 4, "Group Record : {}  {}", std::net::Ipv4Addr::from(g), IGMP_RTYPE.lookup(rt as u64).unwrap_or("Unknown"));
             cx.open(); cx.be(&IGMP_RTYPE, b, o, 1)?; cx.be(&IGMP_NSRC, b, o + 2, 2)?; cx.ip4(&IGMP_ADDR, b, o + 4)?; for k in 0..ns { cx.ip4(&IGMP_SADDR, b, o + 8 + k * 4)?; } cx.close();
-            info_add!(cx, "{}{}", if i == 0 { " / " } else { " / " }, match (rt, ns) { (4 | 2, 0) => format!("Join group {} for any sources", std::net::Ipv4Addr::from(g)), (3 | 1, 0) => format!("Leave group {}", std::net::Ipv4Addr::from(g)), _ => format!("Group {}, {} sources", std::net::Ipv4Addr::from(g), ns) });
+            info_add!(cx, " / {}", match (rt, ns) { (4 | 2, 0) => format!("Join group {} for any sources", std::net::Ipv4Addr::from(g)), (3 | 1, 0) => format!("Leave group {}", std::net::Ipv4Addr::from(g)), _ => format!("Group {}, {} sources", std::net::Ipv4Addr::from(g), ns) });
             o += 8 + ns * 4;
         }
         return Ok(());
