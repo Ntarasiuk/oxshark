@@ -135,6 +135,7 @@ impl<'a> Value<'a> {
             Value::Ip4(a) => Cow::Owned(std::net::Ipv4Addr::from(a).to_string()),
             Value::Ip6(a) => Cow::Owned(std::net::Ipv6Addr::from(a).to_string()),
             Value::Mac(a) => Cow::Owned(mac_str(&a)),
+            Value::T(NO_TIME) => Cow::Borrowed("NULL"),
             Value::T(t) => Cow::Owned(fmt_time_utc(t)),
             Value::D(d) => Cow::Owned(fmt_dur(d)),
         }
@@ -165,6 +166,8 @@ impl<'a> Value<'a> {
     }
 }
 
+/// Timestamp value meaning "not set"; shown as `NULL`.
+pub const NO_TIME: i64 = i64::MIN;
 pub fn escape(s: &str) -> String {
     if !s.bytes().any(|c| c < 0x20 || c == 0x7f) { return s.to_string(); }
     let mut o = String::with_capacity(s.len() + 8);
