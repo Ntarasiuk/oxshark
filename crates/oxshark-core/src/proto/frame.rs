@@ -36,14 +36,17 @@ pub fn dissect<'a>(cx: &mut Cx<'a>, b: Buf<'a>) {
     let mut protos = NOP;
     if matches!(cx.mode, Mode::Full | Mode::Filter) {
         let n = cx.layer(&FRAME, b, b.len());
-        label!(cx, n, "Frame {}: {} bytes on wire ({} bits), {} bytes captured ({} bits)", i + 1, m.len, m.len as u64 * 8, m.cap, m.cap as u64 * 8);
-        if t.side.info.format == "pcapng" { cx.gen_plain(&IFACE_ID, Value::U(m.iface as u64)); }
+        label!(cx, n, "Frame {}: Packet, {} bytes on wire ({} bits), {} bytes captured ({} bits)", i + 1, m.len, m.len as u64 * 8, m.cap, m.cap as u64 * 8);
+        let record = m.iface >= crate::capture::RECORD;
+        if t.side.info.format == "pcapng" && !record { cx.gen_plain(&IFACE_ID, Value::U(m.iface as u64)); }
         if let Some(ifc) = t.side.ifaces.get(m.iface as usize) { if !ifc.name.is_empty() { cx.gen_plain(&IFACE_NAME, Value::S(&ifc.name)); } }
-        cx.gen_plain(&ENCAP, Value::U(wtap(link)));
+        if !record { cx.gen_plain(&ENCAP, Value::U(wtap(link))); }
+        if m.iface != crate::capture::CUSTOM {
         cx.gen_plain(&TIME, Value::T(m.ts));
         cx.gen_plain(&TIME_EPOCH, Value::D(m.ts));
         if i > 0 { cx.gen(&TIME_DELTA, Value::D(m.ts - t.pkts[i as usize - 1].ts)); }
         cx.gen(&TIME_REL, Value::D(m.ts - t.first_ts()));
+        }
         cx.gen_plain(&NUMBER, Value::U(i as u64 + 1));
         cx.gen_plain(&LEN, Value::U(m.len as u64));
         cx.gen_plain(&CAP_LEN, Value::U(m.cap as u64));

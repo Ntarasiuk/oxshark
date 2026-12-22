@@ -52,7 +52,15 @@ impl Tables {
         &self.chunks[m.chunk as usize][m.off as usize..m.off as usize + m.cap as usize]
     }
     pub fn lens(&self, i: u32) -> (u32, u32) { self.pkts.get(i as usize).map_or((0, 0), |m| (m.cap, m.len)) }
-    pub fn link(&self, i: u32) -> u16 { self.pkts.get(i as usize).and_then(|m| self.side.ifaces.get(m.iface as usize)).map_or(1, |i| i.link) }
+    /// Type and private enterprise number of a pcapng custom block.
+    pub fn custom_block(&self, i: u32) -> Option<(u32, u32)> {
+        let m = self.pkts.get(i as usize).filter(|m| m.iface == crate::capture::CUSTOM)?;
+        let h: &[u8; 12] = self.chunks[m.chunk as usize].get((m.off as usize).checked_sub(12)?..)?.first_chunk()?;
+        let g = |o: usize, le: bool| { let a = h[o..o + 4].try_into().unwrap(); if le { u32::from_le_bytes(a) } else { u32::from_be_bytes(a) } };
+        let le = g(4, true) == m.cap + 16;
+        Some((g(0, le), g(8, le)))
+    }
+    pub fn link(&self, i: u32) -> u16 { self.pkts.get(i as usize).and_then(|m| if m.iface >= crate::capture::RECORD { return Some(m.iface) } else { self.side.ifaces.get(m.iface as usize).map(|i| i.link) }).unwrap_or(1) }
     pub fn first_ts(&self) -> i64 { self.pkts.first().map_or(0, |m| m.ts) }
     /// Stream of the `nth` transport layer in a packet.
     pub fn stream_id(&self, pkt: u32, nth: usize) -> Option<u32> {
@@ -288,9 +296,9 @@ impl Session {
     fn syn_differs(&self, id: u32, f: &FlowRec, work: &[(u32, u32, bool, bool)], recs: &[([Option<FlowRec>; 2], Option<FragRec>, Option<Arc<[u8]>>)], start: usize) -> bool {
         let s = &self.t.streams[id as usize];
         if s.is_reuse(f) { return true; }
-        if s.isn(s.dir_of(f.src, f.sport)).is_some() { return false; }
+        let known = s.isn(s.dir_of(f.src, f.sport)).is_some();
         work.iter().rev().take(4096).filter(|w| w.0 == id).filter_map(|w| recs[w.1 as usize - start].0[w.2 as usize])
-            .find(|p| p.src == f.src && p.sport == f.sport && p.flags & 2 != 0).is_some_and(|p| p.seq != f.seq)
+            .find(|p| p.flags & 4 != 0 || !known && p.src == f.src && p.sport == f.sport && p.flags & 2 != 0).is_some_and(|p| p.flags & 4 != 0 || p.seq != f.seq)
     }
 
     fn add_frag(&mut self, pkt: u32, f: FragRec) -> bool {

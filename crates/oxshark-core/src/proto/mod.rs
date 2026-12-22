@@ -4,6 +4,7 @@ pub mod frame;
 pub mod link;
 pub mod ip;
 pub mod transport;
+pub mod records;
 pub mod http;
 pub mod http2;
 pub mod websocket;
@@ -68,7 +69,7 @@ pub mod storage;
 pub mod remote;
 
 pub static MODULES: &[&Module] = &[
-    &frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE, &http::MODULE, &http2::MODULE, &websocket::MODULE, &media::MODULE,
+    &frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE, &records::MODULE, &http::MODULE, &http2::MODULE, &websocket::MODULE, &media::MODULE,
     &tls::MODULE, &x509::MODULE, &dtls::MODULE, &quic::MODULE, &http3::MODULE, &ssh::MODULE, &wireguard::MODULE, &openvpn::MODULE,
     &isakmp::MODULE, &dns::MODULE, &ber::MODULE, &dhcp::MODULE, &dhcpv6::MODULE, &diameter::MODULE, &radius::MODULE, &tacacs::MODULE,
     &stun::MODULE, &sflow::MODULE, &cflow::MODULE, &kerberos::MODULE, &ldap::MODULE, &monitor::MODULE, &netbios::MODULE, &ntp::MODULE,

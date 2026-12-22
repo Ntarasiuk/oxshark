@@ -169,6 +169,7 @@ pub fn edit(e: &Edit) -> Result<()> {
         let m = &t.pkts[i as usize];
         if start == i64::MIN { start = m.ts; }
         if n > 0 && (e.split.is_some_and(|c| n >= c) || e.interval.is_some_and(|s| m.ts - start >= (s * 1e9) as i64)) { w.flush()?; k += 1; n = 0; start = m.ts; w = open(k)?; }
+        if m.iface >= capture::RECORD { w.copy(t, i, 0)?; n += 1; continue; }
         let mut d = t.frame(i); let mut len = m.len;
         if let Some(c) = e.chop { let x = (c.unsigned_abs() as usize).min(d.len()); d = if c > 0 { &d[x..] } else { &d[..d.len() - x] }; len -= (x as u32).min(len); }
         if let Some(s) = e.snaplen { d = &d[..d.len().min(s as usize)]; }

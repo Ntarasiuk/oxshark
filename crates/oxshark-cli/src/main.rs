@@ -195,11 +195,18 @@ fn hand_over(a: &Args, why: &str) -> Result<()> {
     std::process::exit(st.code().unwrap_or(1));
 }
 
-struct FieldOut { groups: Vec<Vec<&'static Field>>, sep: String, agg: String, occ: char, quote: Option<char>, header: bool }
+/// Packet-list columns that can be asked for like fields.
+const COLS: [(&str, u8); 9] = [("number", b'n'), ("time", b't'), ("def_src", b's'), ("def_dst", b'd'), ("source", b's'), ("destination", b'd'), ("protocol", b'p'), ("length", b'L'), ("info", b'i')];
+
+struct FieldOut { groups: Vec<Vec<&'static Field>>, /** Column code per group; 0 for a real field. */ cols: Vec<u8>, time: TimeFmt, sep: String, agg: String, occ: char, quote: Option<char>, header: bool }
 impl FieldOut {
-    fn new(a: &Args) -> Result<FieldOut, String> {
-        let mut o = FieldOut { groups: vec![], sep: "\t".into(), agg: ",".into(), occ: 'a', quote: None, header: false };
-        for f in &a.fields { o.groups.push(REG.fields.get(f.as_str()).cloned().ok_or_else(|| format!("no native field {f}"))?); }
+    fn new(a: &Args, time: TimeFmt) -> Result<FieldOut, String> {
+        let mut o = FieldOut { groups: vec![], cols: vec![], time, sep: "\t".into(), agg: ",".into(), occ: 'a', quote: None, header: false };
+        for f in &a.fields {
+            let col = f.to_ascii_lowercase().strip_prefix("_ws.col.").and_then(|c| COLS.iter().find(|x| x.0 == c)).map_or(0, |x| x.1);
+            o.groups.push(if col > 0 { vec![] } else { REG.fields.get(f.as_str()).cloned().ok_or_else(|| format!("no native field {f}"))? });
+            o.cols.push(col);
+        }
         for e in &a.field_opts {
             let Some((k, v)) = e.split_once('=') else { return Err("field options look like name=value".into()) };
             match k { "separator" => o.sep = v.replace("/t", "\t").replace("/s", " "), "aggregator" => o.agg = v.replace("/s", " "), "occurrence" => o.occ = v.chars().next().unwrap_or('a'), "header" => o.header = v.starts_with('y'),
@@ -207,11 +214,19 @@ impl FieldOut {
         }
         Ok(o)
     }
-    fn write(&self, st: &mut String, cx: &Cx) {
+    /// The cheapest dissection that yields every requested value.
+    fn mode(&self) -> Mode {
+        if self.groups.iter().flatten().any(|f| f.ty == Ty::Proto) { return Mode::Full; }
+        match (self.cols.iter().any(|c| *c > 0), self.cols.contains(&0)) { (false, _) => Mode::Filter, (true, false) => Mode::Columns, _ => Mode::Full }
+    }
+    fn write(&self, st: &mut String, t: &Tables, cx: &Cx) {
         for (i, g) in self.groups.iter().enumerate() {
             if i > 0 { st.push_str(&self.sep); }
-            let mut it = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| match n.val { Value::None => n.field.label.to_string(), Value::Y([]) => "<MISSING>".into(), Value::S(s) => field::escape(&s.replace('\\', "\\\\")), v => field::escape(&v.show(n.field)) });
-            let v = match self.occ { 'f' => it.next().unwrap_or_default(), 'l' => it.last().unwrap_or_default(), _ => it.collect::<Vec<_>>().join(&self.agg) };
+            let mut it = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| match n.val { Value::None => match n.field.ty { Ty::Proto => n.label().to_string(), _ if n.field.name.starts_with("tcp.options.") => cx.bytes_of(n).iter().map(|b| format!("{b:02x}")).collect(), _ => "1".into() }, Value::Y([]) => "<MISSING>".into(), Value::S(s) => field::escape(&s.replace('\\', "\\\\")), v => field::escape(&v.show(n.field)) });
+            let v = if self.cols[i] > 0 { match self.cols[i] {
+                b'n' => (cx.pkt + 1).to_string(), b't' => fmt_time(t, cx.pkt, self.time), b's' => cx.src.to_string(), b'd' => cx.dst.to_string(),
+                b'p' => cx.protocol.to_string(), b'L' => t.lens(cx.pkt).1.to_string(), _ => field::escape(&cx.info.replace('\\', "\\\\")),
+            } } else { match self.occ { 'f' => it.next().unwrap_or_default(), 'l' => it.last().unwrap_or_default(), _ => it.collect::<Vec<_>>().join(&self.agg) } };
             match self.quote { Some(q) if !v.is_empty() => { st.push(q); st.push_str(&v); st.push(q); } _ => st.push_str(&v) }
         }
         st.push('\n');
@@ -222,17 +237,17 @@ impl FieldOut {
 struct Printer { fields: Option<FieldOut>, fmt: Fmt, hex: bool, time: TimeFmt, only: Vec<String>, names: Option<names::Names>, first: bool }
 impl Printer {
     fn emit(&mut self, t: &Tables, ids: &[u32], out: &mut impl Write) -> Result<()> {
-        let mode = if self.fields.is_some() { Mode::Filter } else { self.fmt.mode() };
-        let want: Option<Vec<&'static Field>> = self.fields.as_ref().map(|f| f.groups.concat());
+        let mode = self.fields.as_ref().map_or(self.fmt.mode(), FieldOut::mode);
+        let want: Option<Vec<&'static Field>> = self.fields.as_ref().filter(|_| mode == Mode::Filter).map(|f| f.groups.concat());
         for ch in ids.chunks(1 << 14) {
             let head = if self.first { ch.first().copied() } else { None };
             for part in t.scan(ch, mode, want.as_deref(), false, String::new, |st: &mut String, cx| {
-                if let Some(f) = &self.fields { f.write(st, cx); return; }
+                if let Some(f) = &self.fields { f.write(st, t, cx); return; }
                 if !self.only.is_empty() {
-                    for n in cx.nodes.iter().filter(|n| n.flags & dissect::HIDDEN == 0) { if n.depth == 0 { st.push_str(&n.label()); st.push('\n'); } }
-                    for (k, n) in cx.nodes.iter().enumerate().filter(|(_, n)| n.depth == 0 && self.only.iter().any(|o| o == n.field.name)) {
-                        st.push_str(&n.label()); st.push('\n');
-                        for m in cx.nodes[k + 1..].iter().take_while(|m| m.depth > 0) { *st += &format!("{:w$}{}\n", "", m.label(), w = m.depth as usize * 4); }
+                    let mut open = false;
+                    for n in cx.nodes.iter().filter(|n| n.flags & dissect::HIDDEN == 0) {
+                        if n.depth == 0 { open = self.only.iter().any(|o| o == n.field.name); }
+                        if n.depth == 0 || open { *st += &format!("{:w$}{}\n", "", n.label(), w = n.depth as usize * 4); }
                     }
                     st.push('\n'); return;
                 }
@@ -255,13 +270,14 @@ fn run() -> Result<()> {
         Some(Cmd::Merge { out, files, append }) => return tools::merge(&out, &files, append),
         None => {}
     }
+    a.verbose |= a.only.is_some();
     if let Some(g) = &a.glossary { return glossary(g); }
     if a.list { for (i, d) in capture::live::devices()?.iter().enumerate() { println!("{}. {}{}{}", i + 1, d.name, if d.desc.is_empty() { String::new() } else { format!(" ({})", d.desc) }, if d.addrs.is_empty() { String::new() } else { format!("  {}", d.addrs.join(", ")) }); } return Ok(()); }
     if a.engine == Engine::Wireshark { return hand_over(&a, ""); }
 
-    let fields = if a.format.as_deref() == Some("fields") { match FieldOut::new(&a) { Ok(f) => Some(f), Err(e) => return hand_over(&a, &e) } } else { None };
-    let fmt = match a.format.as_deref() { None | Some("text") if a.verbose => Fmt::Tree, None | Some("fields") => Fmt::Summary, Some(f) => Fmt::parse(f).with_context(|| format!("unknown output format {f}"))? };
     let time = match a.time.as_str() { "r" => TimeFmt::Relative, "a" => TimeFmt::Absolute, "ad" => TimeFmt::AbsoluteDate, "u" => TimeFmt::Utc, "ud" => TimeFmt::UtcDate, "e" => TimeFmt::Epoch, "d" => TimeFmt::Delta, x => bail!("unknown time format {x}") };
+    let fields = if a.format.as_deref() == Some("fields") { match FieldOut::new(&a, time) { Ok(f) => Some(f), Err(e) => return hand_over(&a, &e) } } else { None };
+    let fmt = match a.format.as_deref() { None | Some("text") if a.verbose => Fmt::Tree, None | Some("fields") => Fmt::Summary, Some(f) => Fmt::parse(f).with_context(|| format!("unknown output format {f}"))? };
     let mut pr = Printer { fields, fmt, hex: a.hex, time, only: a.only.iter().flat_map(|o| o.split(',').map(str::to_string)).collect(), names: a.resolve.is_some().then(names::Names::load), first: true };
 
     let live = !a.iface.is_empty() || (a.read.is_none() && a.file.is_none());

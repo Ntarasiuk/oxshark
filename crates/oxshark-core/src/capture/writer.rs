@@ -46,6 +46,21 @@ impl<W: Write> Writer<W> {
         }
         Ok(Writer { w, fmt, ifaces: ifaces.to_vec(), written: n })
     }
+    /// Copies a pcapng record that is not a packet. Other formats cannot hold it, so it is left out.
+    fn record(&mut self, t: &crate::Tables, i: u32) -> Result<()> {
+        if self.fmt != Format::Pcapng { return Ok(()); }
+        let (d, m) = (t.frame(i), &t.pkts[i as usize]);
+        let (ty, mut b) = match (m.iface, t.custom_block(i)) { (super::CUSTOM, Some((ty, pen))) => (ty, pen.to_le_bytes().to_vec()), (super::JOURNAL, _) => (9, vec![]), _ => return Ok(()) };
+        b.extend(d); while b.len() % 4 != 0 { b.push(0); }
+        self.written += block(&mut self.w, ty, &b)?;
+        Ok(())
+    }
+    /// Writes packet `i` of `t`, renumbering its interface by `base`.
+    pub fn copy(&mut self, t: &crate::Tables, i: u32, base: u16) -> Result<()> {
+        let m = &t.pkts[i as usize];
+        if m.iface >= super::RECORD { return self.record(t, i); }
+        self.packet(m.ts, base + m.iface, m.len, t.frame(i), t.side.comments.get(&i).map_or(&[], |c| c))
+    }
     pub fn packet(&mut self, ts: i64, iface: u16, len: u32, data: &[u8], comments: &[String]) -> Result<()> {
         if self.fmt == Format::Pcapng {
             let mut h = Vec::with_capacity(32 + data.len());
@@ -102,7 +117,7 @@ pub fn create(path: &std::path::Path) -> Result<Box<dyn Write>> {
 /// Writes `ids` of an open capture to `path`; the format follows the extension unless given.
 pub fn save(t: &crate::Tables, ids: &[u32], path: &std::path::Path, f: Option<Format>) -> Result<()> {
     let mut w = Writer::new(create(path)?, f.unwrap_or_else(|| Format::from_path(path)), &t.side.ifaces)?;
-    for &i in ids { let m = &t.pkts[i as usize]; w.packet(m.ts, m.iface, m.len, t.frame(i), t.side.comments.get(&i).map_or(&[], |c| c))?; }
+    for &i in ids { w.copy(t, i, 0)?; }
     w.flush()
 }
 /// Merges captures by time (or end to end with `append`). Returns the packet count.
@@ -114,7 +129,7 @@ pub fn merge(out: &std::path::Path, files: &[std::path::PathBuf], append: bool) 
     let mut all: Vec<(i64, usize, u32)> = s.iter().enumerate().flat_map(|(k, x)| x.t.pkts.iter().enumerate().map(move |(i, m)| (m.ts, k, i as u32))).collect();
     if !append { all.sort_by_key(|x| x.0); }
     let mut w = Writer::new(create(out)?, Format::from_path(out), &ifaces)?;
-    for (ts, k, i) in &all { let t = &s[*k].t; let m = &t.pkts[*i as usize]; w.packet(*ts, base[*k] + m.iface, m.len, t.frame(*i), t.side.comments.get(i).map_or(&[], |c| c))?; }
+    for (_, k, i) in &all { w.copy(&s[*k].t, *i, base[*k])?; }
     w.flush()?;
     Ok(all.len())
 }

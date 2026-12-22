@@ -22,6 +22,7 @@ impl Fmt {
 pub enum TimeFmt { #[default] Relative, Absolute, AbsoluteDate, Utc, UtcDate, Epoch, Delta }
 pub fn fmt_time(t: &Tables, i: u32, f: TimeFmt) -> String {
     let ts = t.pkts[i as usize].ts;
+    if t.pkts[i as usize].iface == crate::capture::CUSTOM { return String::new(); }
     let local = |f: &str| chrono::DateTime::from_timestamp_nanos(ts).with_timezone(&chrono::Local).format(f).to_string();
     match f {
         TimeFmt::Relative => format!("{:.6}", (ts - t.first_ts()) as f64 / 1e9), TimeFmt::Delta => format!("{:.6}", if i > 0 { (ts - t.pkts[i as usize - 1].ts) as f64 / 1e9 } else { 0.0 }),

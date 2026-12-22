@@ -38,13 +38,36 @@ fields! {
     O_MSS = uint("tcp.options.mss_val", "MSS Value");
     O_WS = uint("tcp.options.wscale.shift", "Shift count");
     O_WSM = uint("tcp.options.wscale.multiplier", "Multiplier");
+    O_KIND = uint("tcp.option_kind", "Kind").vals_fn(opt_kind);
+    O_LEN = uint("tcp.option_len", "Length");
+    O_EOL = none("tcp.options.eol", "TCP Option - End of Option List (EOL)");
+    O_NOP = none("tcp.options.nop", "TCP Option - No-Operation (NOP)");
+    O_MSSP = none("tcp.options.mss", "TCP Option - Maximum segment size");
+    O_WSP = none("tcp.options.wscale", "TCP Option - Window scale");
     O_SACKP = none("tcp.options.sack_perm", "TCP Option - SACK permitted");
     O_SACK = none("tcp.options.sack", "TCP Option - SACK");
+    O_SACKN = uint("tcp.options.sack.count", "TCP SACK Count");
+    O_TS = none("tcp.options.timestamp", "TCP Option - Timestamps");
+    O_MD5 = none("tcp.options.md5", "TCP Option - TCP MD5 signature");
+    O_MD5D = bytes("tcp.options.md5.digest", "MD5 digest");
+    O_UTO = none("tcp.options.user_to", "TCP Option - User Timeout");
+    O_UTOV = uint("tcp.options.user_to_val", "User Timeout");
+    O_AO = none("tcp.options.ao", "TCP Option - TCP AO");
+    O_AOK = uint("tcp.options.ao.keyid", "AO KeyID");
+    O_AOR = uint("tcp.options.ao.rnextkeyid", "AO RNextKeyID");
+    O_AOM = bytes("tcp.options.ao.mac", "AO MAC");
+    O_TFOP = none("tcp.options.tfo", "TCP Option - TCP Fast Open");
+    O_EXP = none("tcp.options.experimental", "TCP Option - Experimental");
+    O_EXID = hex("tcp.options.experimental.exid", "Experiment Identifier", 4);
+    O_EXD = bytes("tcp.options.experimental.data", "Data");
+    O_UNK = none("tcp.options.unknown", "TCP Option - Unknown");
+    O_UNKP = bytes("tcp.options.unknown.payload", "Payload");
     O_SLE = uint("tcp.options.sack_le", "TCP SACK Left Edge");
     O_SRE = uint("tcp.options.sack_re", "TCP SACK Right Edge");
     O_TSV = uint("tcp.options.timestamp.tsval", "Timestamp value");
     O_TSE = uint("tcp.options.timestamp.tsecr", "Timestamp echo reply");
     O_TFO = bytes("tcp.options.tfo.cookie", "Fast Open Cookie");
+    O_MPTCPP = none("tcp.options.mptcp", "TCP Option - Multipath TCP");
     O_MPTCP = uint("tcp.options.mptcp.subtype", "Multipath TCP subtype").vals(&[(0, "Multipath Capable"), (1, "Join Connection"), (2, "Data Sequence Signal"), (3, "Add Address"), (4, "Remove Address"), (5, "Change Subflow Priority"), (6, "TCP Fallback"), (7, "Fast Close"), (8, "TCP Reset")]);
     TIME_REL = duration("tcp.time_relative", "Time since first frame in this TCP stream");
     TIME_DELTA = duration("tcp.time_delta", "Time since previous frame in this TCP stream");
@@ -317,6 +340,9 @@ fn flag_names(f: u16) -> String {
     let v: Vec<&str> = [(1, "FIN"), (2, "SYN"), (4, "RST"), (8, "PSH"), (16, "ACK"), (32, "URG"), (64, "ECE"), (128, "CWR"), (256, "AE")].iter().filter(|x| f & x.0 != 0).map(|x| x.1).collect();
     if v.is_empty() { "<None>".into() } else { v.join(", ") }
 }
+fn opt_kind(v: u64) -> Option<&'static str> {
+    Some(match v { 0 => "End of Option List", 1 => "No-Operation", 2 => "Maximum Segment Size", 3 => "Window Scale", 4 => "SACK Permitted", 5 => "SACK", 6 => "Echo", 7 => "Echo Reply", 8 => "Time Stamp Option", 14 => "TCP Alternate Checksum Request", 19 => "MD5 Signature Option", 28 => "User Timeout Option", 29 => "The TCP Authentication Option (TCP-AO)", 30 => "Multipath TCP (MPTCP)", 34 => "TCP Fast Open Cookie", 253 | 254 => "RFC3692-style Experiment", _ => return None })
+}
 fn tcp_opts<'a>(cx: &mut Cx<'a>, b: Buf<'a>, peer_isn: u32) -> R {
     cx.add(&OPTS, b, 0, b.len(), Value::Y(b.d));
     let k = cx.nodes.len().wrapping_sub(1);
@@ -325,25 +351,32 @@ fn tcp_opts<'a>(cx: &mut Cx<'a>, b: Buf<'a>, peer_isn: u32) -> R {
     let mut o = 0;
     while o < b.len() {
         let t = b.u8(o)?;
-        if t == 0 { text!(cx, b, o, 1, "TCP Option - End of Option List (EOL)"); break; }
-        if t == 1 { text!(cx, b, o, 1, "TCP Option - No-Operation (NOP)"); o += 1; continue; }
+        if t < 2 { cx.add(if t == 0 { &O_EOL } else { &O_NOP }, b, o, 1, Value::None); cx.open(); cx.be(&O_KIND, b, o, 1)?; cx.close(); o += 1; if t == 0 { break; } continue; }
         let l = b.u8(o + 1)? as usize;
         if l < 2 { break; }
+        let f = match t { 2 => &O_MSSP, 3 => &O_WSP, 4 => &O_SACKP, 5 => &O_SACK, 8 => &O_TS, 19 => &O_MD5, 28 => &O_UTO, 29 => &O_AO, 30 => &O_MPTCPP, 34 => &O_TFOP, 253 | 254 => &O_EXP, _ => &O_UNK };
+        let n = cx.add(f, b, o, l, Value::None);
+        cx.open(); cx.be(&O_KIND, b, o, 1)?; cx.be(&O_LEN, b, o + 1, 1)?;
         match (t, l) {
-            (2, 4) => { let v = b.be16(o + 2)?; text!(cx, b, o, 4, "TCP Option - Maximum segment size: {v} bytes"); cx.open(); cx.be(&O_MSS, b, o + 2, 2)?; cx.close(); info_add!(cx, " MSS={v}"); }
-            (3, 3) => { let v = b.u8(o + 2)?; text!(cx, b, o, 3, "TCP Option - Window scale: {v} (multiply by {})", 1u64 << v.min(14)); cx.open(); cx.be(&O_WS, b, o + 2, 1)?; cx.gen(&O_WSM, Value::U(1 << v.min(14))); cx.close(); info_add!(cx, " WS={}", 1u64 << v.min(14)); }
-            (4, 2) => { cx.add(&O_SACKP, b, o, 2, Value::None); info_add!(cx, " SACK_PERM"); }
+            (2, 4) => { let v = b.be16(o + 2)?; label!(cx, n, "TCP Option - Maximum segment size: {v} bytes"); cx.be(&O_MSS, b, o + 2, 2)?; info_add!(cx, " MSS={v}"); }
+            (3, 3) => { let v = b.u8(o + 2)?; label!(cx, n, "TCP Option - Window scale: {v} (multiply by {})", 1u64 << v.min(14)); cx.be(&O_WS, b, o + 2, 1)?; cx.gen(&O_WSM, Value::U(1 << v.min(14))); info_add!(cx, " WS={}", 1u64 << v.min(14)); }
+            (4, 2) => info_add!(cx, " SACK_PERM"),
             (5, _) => {
-                cx.add(&O_SACK, b, o, l, Value::None); cx.open();
                 let mut i = o + 2;
                 while i + 8 <= o + l { let (x, y) = (b.be32(i)?.wrapping_sub(peer_isn), b.be32(i + 4)?.wrapping_sub(peer_isn)); cx.add(&O_SLE, b, i, 4, Value::U(x as u64)); cx.add(&O_SRE, b, i + 4, 4, Value::U(y as u64)); info_add!(cx, " SLE={x} SRE={y}"); i += 8; }
-                cx.close();
+                cx.gen(&O_SACKN, Value::U((l as u64 - 2) / 8));
             }
-            (8, 10) => { let (v, e) = (b.be32(o + 2)?, b.be32(o + 6)?); text!(cx, b, o, 10, "TCP Option - Timestamps: TSval {v}, TSecr {e}"); cx.open(); cx.be(&O_TSV, b, o + 2, 4)?; cx.be(&O_TSE, b, o + 6, 4)?; cx.close(); info_add!(cx, " TSval={v} TSecr={e}"); }
-            (30, _) => { text!(cx, b, o, l, "TCP Option - Multipath TCP"); cx.open(); cx.bits(&O_MPTCP, b, o + 2, 1, 0xf0)?; cx.close(); }
-            (34, _) => { text!(cx, b, o, l, "TCP Option - Fast Open"); cx.open(); if l > 2 { cx.bytes(&O_TFO, b, o + 2, l - 2)?; } cx.close(); info_add!(cx, " TFO={}", if l > 2 { "C" } else { "R" }); }
-            _ => { text!(cx, b, o, l, "TCP Option - Unknown ({t})"); }
+            (8, 10) => { let (v, e) = (b.be32(o + 2)?, b.be32(o + 6)?); label!(cx, n, "TCP Option - Timestamps: TSval {v}, TSecr {e}"); cx.be(&O_TSV, b, o + 2, 4)?; cx.be(&O_TSE, b, o + 6, 4)?; info_add!(cx, " TSval={v} TSecr={e}"); }
+            (19, 18) => { cx.bytes(&O_MD5D, b, o + 2, 16)?; }
+            (28, 4) => { cx.bits(&O_UTOV, b, o + 2, 2, 0x7fff)?; }
+            (29, 4..) => { cx.be(&O_AOK, b, o + 2, 1)?; cx.be(&O_AOR, b, o + 3, 1)?; if l > 4 { cx.bytes(&O_AOM, b, o + 4, l - 4)?; } }
+            (30, 3..) => { cx.bits(&O_MPTCP, b, o + 2, 1, 0xf0)?; }
+            (34, _) => { if l > 2 { cx.bytes(&O_TFO, b, o + 2, l - 2)?; } info_add!(cx, " TFO={}", if l > 2 { "C" } else { "R" }); }
+            (253 | 254, 4..) => { cx.be(&O_EXID, b, o + 2, 2)?; if l > 4 { cx.bytes(&O_EXD, b, o + 4, l - 4)?; } }
+            (_, 3..) if std::ptr::eq(f, &O_UNK) => { cx.bytes(&O_UNKP, b, o + 2, l - 2)?; }
+            _ => {}
         }
+        cx.close();
         o += l;
     }
     cx.close();

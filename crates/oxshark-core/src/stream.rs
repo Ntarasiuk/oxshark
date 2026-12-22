@@ -112,6 +112,8 @@ struct Dir {
 }
 
 pub struct Stream {
+    /// A RST was seen; the next SYN starts a new stream.
+    reset: bool,
     pub kind: Kind,
     /// Per-kind index (`tcp.stream`, `udp.stream`).
     pub num: u32,
@@ -148,7 +150,7 @@ impl Stream {
         let flip = f.kind == Kind::Tcp && f.flags & 0x12 == 0x12;
         let (mut a, mut b) = ((f.src, f.sport), (f.dst, f.dport));
         if flip { std::mem::swap(&mut a, &mut b); }
-        Stream { kind: f.kind, num, a, b, proto: forced, pkts: vec![], an: vec![], pdus: vec![], packets: [0; 2], bytes: [0; 2], first: ts, last: ts, irtt: None, completeness: 0,
+        Stream { reset: false, kind: f.kind, num, a, b, proto: forced, pkts: vec![], an: vec![], pdus: vec![], packets: [0; 2], bytes: [0; 2], first: ts, last: ts, irtt: None, completeness: 0,
             dirs: Default::default(), decoder: forced.and_then(|d| d.decoder).map(|d| d()), tries: 0, forced: forced.is_some(), syn: None }
     }
     pub fn dir_of(&self, src: Addr, sport: u16) -> u8 { ((src, sport) != self.a) as u8 }
@@ -169,7 +171,7 @@ impl Stream {
     }
     /// A SYN with a new ISN on a stream already in use starts a new conversation.
     pub fn is_reuse(&self, f: &FlowRec) -> bool {
-        self.kind == Kind::Tcp && f.flags & 0x12 == 0x02 && self.dirs[self.dir_of(f.src, f.sport) as usize].isn.is_some_and(|i| i != f.seq)
+        self.kind == Kind::Tcp && f.flags & 0x12 == 0x02 && (self.reset || self.dirs[self.dir_of(f.src, f.sport) as usize].isn.is_some_and(|i| i != f.seq))
     }
 
     /// Gives up on message framing after a decoder bug; packets stay visible as raw segments.
@@ -188,6 +190,7 @@ impl Stream {
         match self.kind {
             Kind::Tcp => {
                 let mut a = self.analyze(d, x);
+                self.reset |= x.f.flags & 4 != 0;
                 if reused { a.flags |= an::PORT_REUSE; }
                 self.an.push(a);
                 self.reassemble(d, x, keys);

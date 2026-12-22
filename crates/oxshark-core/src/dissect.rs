@@ -395,6 +395,8 @@ impl<'a> Cx<'a> {
         }
         self.depth = d; self.layer_no = l;
     }
+    /// Bytes a node covers.
+    pub fn bytes_of(&self, n: &Node<'a>) -> &'a [u8] { self.sources.get(n.src as usize).and_then(|s| s.1.get(n.off as usize..n.off as usize + n.len as usize)).unwrap_or(&[]) }
     pub fn data(&mut self, b: Buf<'a>) {
         if b.is_empty() || self.mode == Mode::Index { return; }
         let n = self.layer(&DATA, b, b.len());

@@ -15,6 +15,12 @@ impl std::ops::Deref for Chunk { type Target = [u8]; fn deref(&self) -> &[u8] { 
 #[derive(Clone, Copy, Debug)]
 pub struct PktMeta { pub ts: i64, pub off: u64, pub cap: u32, pub len: u32, pub iface: u16, pub chunk: u16 }
 
+/// Interface numbers (and link types) from here up mark pcapng records that are not packets but, as in Wireshark, still take a frame number.
+pub const RECORD: u16 = 0xfff0;
+pub const CUSTOM: u16 = 0xfff1;
+pub const EVENT: u16 = 0xfff2;
+pub const JOURNAL: u16 = 0xfff3;
+
 #[derive(Clone, Debug, Default)]
 pub struct Iface { pub link: u16, pub snaplen: u32, pub name: String, pub desc: String, pub filter: String, pub os: String, pub tsres: TsRes, pub drops: Option<u64> }
 /// Timestamp units per second and offset in seconds.
@@ -160,8 +166,25 @@ impl Parser {
                     let n = u32e(body, 4, *le).unwrap() as usize;
                     if u32e(body, 0, *le) == Some(0x544c534b) { if let Some(v) = body.get(8..8 + n) { side.secrets.push(lossy(v)); } }
                 }
+                // Custom blocks carry no time; they borrow a neighbour's so that statistics stay sane.
+                0xbad | 0x4000_0bad if body.len() >= 4 => { let n = body.len() as u32 - 4; let ts = out.last().map_or(0, |m| m.ts); out.push(PktMeta { ts, off: bo as u64 + 4, cap: n, len: n, iface: CUSTOM, chunk }); }
+                9 => {
+                    let n = body.iter().rposition(|c| *c != 0).map_or(0, |p| p + 1);
+                    let us = body.split(|c| *c == b'\n').find_map(|l| l.strip_prefix(b"__REALTIME_TIMESTAMP=")).and_then(|v| std::str::from_utf8(v).ok()?.trim().parse::<i64>().ok()).unwrap_or(0);
+                    out.push(PktMeta { ts: us.wrapping_mul(1000), off: bo as u64, cap: n as u32, len: n as u32, iface: JOURNAL, chunk });
+                }
+                0x204 | 0x208 | 0x216 | 0x217 | 0x221 | 0x222 => {
+                    let h = if matches!(ty, 0x208 | 0x217 | 0x222) { 6 } else { 2 };
+                    let head = h + if ty < 0x210 { 22 } else { 26 };
+                    if let (Some(a), Some(b), Some(n)) = (u32e(body, h, *le), u32e(body, h + 4, *le), u32e(body, h + 16, *le)) {
+                        let ts = if *le { (b as u64) << 32 | a as u64 } else { (a as u64) << 32 | b as u64 };
+                        let n = (n as usize).saturating_sub(head - h).min(body.len().saturating_sub(head));
+                        out.push(PktMeta { ts: ts as i64, off: (bo + head.min(body.len())) as u64, cap: n as u32, len: n as u32, iface: EVENT, chunk });
+                    }
+                }
                 _ => {}
             }
+            if let [.., m] = &out[start..] { if m.iface < RECORD && m.ts != 0 { let ts = m.ts; for m in out[start..].iter_mut().take_while(|m| m.iface == CUSTOM && m.ts == 0) { m.ts = ts; } } }
             self.pos = p + (bl + 3 & !3);
         }
     }
