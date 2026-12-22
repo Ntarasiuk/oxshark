@@ -11,6 +11,7 @@ pub mod smb;
 pub mod smb2;
 pub mod rpc;
 pub mod storage;
+pub mod remote;
 
 pub static MODULES: &[&Module] = &[&frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE,
-    &winauth::MODULE, &dcerpc::MODULE, &smb::MODULE, &smb2::MODULE, &rpc::MODULE, &storage::MODULE];
+    &winauth::MODULE, &dcerpc::MODULE, &smb::MODULE, &smb2::MODULE, &rpc::MODULE, &storage::MODULE, &remote::MODULE];

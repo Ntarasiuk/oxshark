@@ -125,3 +125,20 @@ pub fn ntstatus(v: u64) -> Option<&'static str> {
 }
 /// CRC-32 (ISO 3309), as used to label opaque handles.
 pub fn crc32(d: &[u8]) -> u32 { !d.iter().fold(!0u32, |mut r, b| { r ^= *b as u32; for _ in 0..8 { r = if r & 1 == 1 { r >> 1 ^ 0xedb8_8320 } else { r >> 1 }; } r }) }
+/// TLS records inside a protocol that upgraded without a fixed switching point: frames them with the TLS decoder.
+#[derive(Default)]
+pub struct Tls(Option<Box<dyn crate::stream::Decoder>>);
+pub static TLS_MARK: Field = crate::field::uint("tls.x.inside", "");
+impl Tls {
+    pub fn is(d: &[u8]) -> bool { d.len() >= 2 && matches!(d[0], 20..=23) && d[1] == 3 }
+    pub fn frame(&mut self, d: &[u8], cx: &mut crate::stream::FrameCx) -> crate::stream::Frame {
+        use crate::stream::Frame;
+        let Some(t) = REG.by_name.get("tls") else { return Frame::Pdu(d.len()) };
+        if self.0.is_none() { self.0 = t.decoder.map(|c| c()); }
+        let r = match (&mut self.0, t.frame) { (Some(c), _) => c.frame(d, cx), (_, Some(f)) => f(d), _ => Frame::Pdu(d.len()) };
+        if matches!(r, Frame::Pdu(_)) { cx.meta.kv.push((&TLS_MARK, Val::U(1))); }
+        r
+    }
+    /// Dissects a message framed by [`Tls::frame`]; false when it is something else.
+    pub fn show<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> bool { if Kv::of(cx).u(&TLS_MARK).is_none() { return false; } if !cx.call_named("tls", b) { cx.data(b); } true }
+}
