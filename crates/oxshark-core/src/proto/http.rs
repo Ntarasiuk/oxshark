@@ -562,7 +562,7 @@ mod tests {
     use crate::{stream::Meta, tls_keys::KeyLog};
     fn run(h: &mut Http, dir: u8, d: &[u8]) -> (Frame, Meta, Option<&'static str>) {
         let k = KeyLog::default();
-        let mut cx = FrameCx { dir, pkt: 0, ts: 0, datagram: false, keys: &k, meta: Meta::default(), switch: None };
+        let mut cx = FrameCx { dir, pkt: 0, ts: 0, datagram: false, ports: (1, 80), keys: &k, meta: Meta::default(), switch: None };
         let f = h.frame(d, &mut cx); let s = cx.switch.map(|d| d.name()); (f, cx.meta, s)
     }
     #[test] fn framing() {

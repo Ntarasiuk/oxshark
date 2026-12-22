@@ -331,7 +331,7 @@ impl Stream {
     fn flush(&mut self, d: u8, x: &Feed, keys: &KeyLog) {
         let di = d as usize;
         if self.dirs[di].pend.is_empty() { return; }
-        let mut cx = FrameCx { dir: d, pkt: x.pkt, ts: x.ts, datagram: false, keys, meta: Meta::default(), switch: None };
+        let mut cx = FrameCx { dir: d, pkt: x.pkt, ts: x.ts, datagram: false, ports: (x.f.sport, x.f.dport), keys, meta: Meta::default(), switch: None };
         if !self.decoder.as_mut().is_some_and(|c| c.finish_with(d, &mut cx)) { return; }
         let dir = &mut self.dirs[di];
         let segs = std::mem::take(&mut dir.pend_segs);

@@ -140,7 +140,9 @@ impl Sub {
     /// The stream ended: hand out a message that only the end delimits.
     pub fn finish(&mut self, cx: &mut FrameCx) {
         let d = cx.dir as usize & 1;
-        if !self.pend[d].is_empty() && self.dec.as_mut().is_some_and(|x| x.finish(cx.dir)) { let b = std::mem::take(&mut self.pend[d]); emit(cx, self.src, self.proto, &b, Meta::default()); }
+        if self.pend[d].is_empty() { return; }
+        let mut c = FrameCx { dir: cx.dir, pkt: cx.pkt, ts: cx.ts, datagram: false, ports: cx.ports, keys: cx.keys, meta: Meta::default(), switch: None };
+        if self.dec.as_mut().is_some_and(|x| x.finish_with(cx.dir, &mut c)) { let b = std::mem::take(&mut self.pend[d]); let m = c.meta; emit(cx, self.src, self.proto, &b, m); }
     }
 }
 fn emit(cx: &mut FrameCx, src: &'static str, proto: Option<&'static Dissector>, d: &[u8], m: Meta) {

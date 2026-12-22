@@ -370,7 +370,7 @@ impl Http2 {
             side.body.extend_from_slice(p);
             let mut o = 0;
             while o < side.body.len() {
-                let mut c = FrameCx { dir: cx.dir, pkt: cx.pkt, ts: cx.ts, datagram: false, keys: cx.keys, meta: Meta::default(), switch: None };
+                let mut c = FrameCx { dir: cx.dir, pkt: cx.pkt, ts: cx.ts, datagram: false, ports: cx.ports, keys: cx.keys, meta: Meta::default(), switch: None };
                 match w.frame(&side.body[o..], &mut c) {
                     Frame::Pdu(n) => {
                         c.meta.kv.push((&super::websocket::K_OUTER, Val::S(format!("DATA[{id}]").into())));

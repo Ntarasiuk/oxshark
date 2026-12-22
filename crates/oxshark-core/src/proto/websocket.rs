@@ -174,7 +174,7 @@ mod tests {
     use crate::{stream::Meta, tls_keys::KeyLog};
     fn run(w: &mut Ws, d: &[u8]) -> (Frame, Option<Vec<u8>>) {
         let k = KeyLog::default();
-        let mut cx = FrameCx { dir: 0, pkt: 0, ts: 0, datagram: false, keys: &k, meta: Meta::default(), switch: None };
+        let mut cx = FrameCx { dir: 0, pkt: 0, ts: 0, datagram: false, ports: (1, 80), keys: &k, meta: Meta::default(), switch: None };
         let f = w.frame(d, &mut cx);
         (f, cx.meta.kv.into_iter().find_map(|x| match x { (k, Val::Y(v)) if std::ptr::eq(k, &K_DATA) => Some(v.into_vec()), _ => None }))
     }
