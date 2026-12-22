@@ -34,3 +34,4 @@ hmac = "0.12"
 hkdf = "0.12"
 cbc = "0.1"
 pcap = { version = "2", optional = true }
+brotli-decompressor = "6.4.2"

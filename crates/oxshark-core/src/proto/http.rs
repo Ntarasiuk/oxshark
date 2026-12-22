@@ -344,6 +344,7 @@ pub fn decode_body(enc: &str, d: &[u8]) -> Option<Vec<u8>> {
         v = Some(match e.trim().to_ascii_lowercase().as_str() {
             "gzip" | "x-gzip" => read_some(flate2::read::MultiGzDecoder::new(d))?,
             "deflate" | "x-deflate" => read_some(flate2::read::ZlibDecoder::new(d)).or_else(|| read_some(flate2::read::DeflateDecoder::new(d)))?,
+            "br" => read_some(brotli_decompressor::Decompressor::new(d, 4096))?,
             "zstd" => read_some(zstd::stream::read::Decoder::new(d).ok()?)?,
             "identity" | "" => d.to_vec(),
             _ => return None,
@@ -495,7 +496,7 @@ fn message<'a>(cx: &mut Cx<'a>, b: Buf<'a>, proto: &'static Field) -> R {
             Some(v) => { let n = text!(cx, body, 0, body.len(), "Content-encoded entity body ({ce}): {} bytes -> {} bytes", body.len(), v.len()); let _ = n; body = cx.source_vec("Uncompressed entity body", &v); }
             None => {
                 text!(cx, body, 0, body.len(), "Content-encoded entity body ({ce}): {} bytes", body.len());
-                if ce.split(',').all(|e| matches!(e.trim().to_ascii_lowercase().as_str(), "gzip" | "x-gzip" | "deflate" | "x-deflate" | "zstd")) { cx.add(&BAD_ENC, body, 0, 0, Value::None); }
+                if ce.split(',').all(|e| matches!(e.trim().to_ascii_lowercase().as_str(), "gzip" | "x-gzip" | "deflate" | "x-deflate" | "zstd" | "br")) { cx.add(&BAD_ENC, body, 0, 0, Value::None); }
                 cx.data(body); return Ok(());
             }
         }
