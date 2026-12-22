@@ -138,7 +138,7 @@ fn ntp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     let mut nts = false;
     while o < b.len() {
         let left = b.len() - o;
-        if left < 4 { return Err(Short); }
+        if left < 4 { break; } // Stray bytes, which Wireshark ignores too.
         let (t, l) = (b.be16(o)? as u64, b.be16(o + 2)? as usize);
         // Key identifiers in use are small, so a zero upper half means a MAC.
         let ext = t != 0 && l >= 16 && l % 4 == 0 && l <= left;
