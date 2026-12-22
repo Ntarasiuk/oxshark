@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Oxshark
+Comment=Capture and analyze network traffic
+Exec=oxshark-gui %f
+Icon=oxshark
+Terminal=false
+Categories=Network;Monitor;
+MimeType=application/vnd.tcpdump.pcap;application/x-pcapng;

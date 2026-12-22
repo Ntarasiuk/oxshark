@@ -354,7 +354,7 @@ impl App {
     }
     fn shoot(&mut self, ctx: &egui::Context, act: &mut Vec<Action>) {
         if self.shot.out.is_none() || self.shot.sent { return; } ctx.request_repaint();
-        if self.started && self.eng.growing() { return; }
+        if self.started && self.eng.loading.load(Relaxed) { return; }
         if !self.shot.ready { self.shot.ready = true; self.shot.since = Some(std::time::Instant::now());
             if let Some(f) = self.shot.filter.take() { act.push(Action::Filter(f)); } if let Some(i) = self.shot.select { act.push(Action::Goto(i.saturating_sub(1))); }
             for c in std::mem::take(&mut self.shot.cmds) { if let Some(x) = CMDS.iter().find(|x| format!("{:?}", x.2).eq_ignore_ascii_case(&c)) { act.push(Action::Cmd(x.2)); } } return; }
@@ -404,6 +404,6 @@ fn compat_ok() -> bool { static OK: std::sync::OnceLock<bool> = std::sync::OnceL
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") { println!("oxshark-gui {}", env!("CARGO_PKG_VERSION")); return Ok(()); }
-    let o = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]).with_min_inner_size([640.0, 420.0]).with_drag_and_drop(true).with_title("oxshark"), ..Default::default() };
+    let o = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]).with_min_inner_size([640.0, 420.0]).with_drag_and_drop(true).with_title("oxshark").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default()), ..Default::default() };
     eframe::run_native("oxshark", o, Box::new(|cc| Ok(Box::new(App::new(cc, args)))))
 }

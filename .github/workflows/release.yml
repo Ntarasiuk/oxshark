@@ -22,6 +22,8 @@ jobs:
           d=oxshark-${GITHUB_REF_NAME}-${{ matrix.target }}; mkdir $d
           cd target/${{ matrix.target }}/release; for b in oxshark oxshark-gui; do cp $b$([ "$RUNNER_OS" = Windows ] && echo .exe) ../../../$d/; done; cd ../../..
           cp README.md LICENSE-* $d/
+          if [ "$RUNNER_OS" = macOS ]; then packaging/macos.sh target/${{ matrix.target }}/release $d; fi
+          if [ "$RUNNER_OS" = Linux ]; then cp packaging/oxshark.desktop $d/; cp crates/oxshark-gui/assets/icon.png $d/oxshark.png; fi
           if [ "$RUNNER_OS" = Windows ]; then a=$d.zip; 7z a $a $d; else a=$d.tar.gz; tar czf $a $d; fi
           gh release create "$GITHUB_REF_NAME" --generate-notes 2>/dev/null || true
           gh release upload "$GITHUB_REF_NAME" $a --clobber
