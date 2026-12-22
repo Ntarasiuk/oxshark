@@ -277,9 +277,14 @@ fn tcp<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
         };
         cx.info.clear();
         run_pdu(cx, p, p.proto.or(s.proto), d);
-        if !cx.info.is_empty() && infos.last() != Some(&cx.info) { infos.push(cx.info.clone()); }
+        if !cx.info.is_empty() { infos.push(cx.info.clone()); }
     }
-    cx.info = if infos.is_empty() { base_info } else { infos.join(", ") };
+    cx.info = if infos.is_empty() { base_info } else {
+        // HTTP/1 lines end in a space, which is all that separates them.
+        let mut s = String::new();
+        for i in &infos { if !s.is_empty() && !s.ends_with(' ') { s.push_str(", "); } s.push_str(i); }
+        s
+    };
     Ok(())
 }
 /// Dissects one message, then whatever its decoder unpacked from it.

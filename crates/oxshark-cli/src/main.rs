@@ -112,7 +112,12 @@ fn run() -> Result<()> {
             for part in t.scan(ch, Mode::Filter, Some(&want), false, String::new, |st: &mut String, cx| {
                 for (i, g) in groups.iter().enumerate() {
                     if i > 0 { st.push_str(&o.0 .0); }
-                    let vals: Vec<_> = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| if n.val.is_none() { n.field.label.to_string() } else { field::escape(&n.val.show(n.field)) }).collect();
+                    let vals: Vec<_> = cx.nodes.iter().filter(|n| g.iter().any(|f| std::ptr::eq(*f, n.field))).map(|n| match n.val {
+                        Value::None => n.field.label.to_string(),
+                        Value::Y([]) => "<MISSING>".into(),
+                        Value::S(s) => field::escape(&s.replace('\\', "\\\\")),
+                        v => field::escape(&v.show(n.field)),
+                    }).collect();
                     let v = match o.1 { 'f' => vals.first().map(|s| s.to_string()).unwrap_or_default(), 'l' => vals.last().map(|s| s.to_string()).unwrap_or_default(), _ => vals.join(&o.0 .1) };
                     if let Some(q) = o.3 { if !v.is_empty() { st.push(q); st.push_str(&v); st.push(q); } } else { st.push_str(&v); }
                 }

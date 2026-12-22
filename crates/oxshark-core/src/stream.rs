@@ -30,6 +30,7 @@ pub struct Meta {
     /// Decrypted/decoded inner messages, dissected after the outer one.
     pub inner: Vec<Inner>,
 }
+impl Meta { fn boxed(self) -> Option<Box<Meta>> { (!(self.kv.is_empty() && self.headers.is_empty() && self.inner.is_empty())).then(|| Box::new(self)) } }
 pub struct Inner { pub proto: Option<&'static Dissector>, pub name: &'static str, pub pdu: Pdu, pub data: Box<[u8]> }
 impl std::fmt::Debug for Inner { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "Inner({}, {} bytes)", self.name, self.data.len()) } }
 
@@ -59,6 +60,8 @@ pub trait Decoder: Send + Sync {
     fn frame(&mut self, data: &[u8], cx: &mut FrameCx) -> Frame;
     /// Called at FIN with bytes that never completed a message; return true to emit them as one.
     fn finish(&mut self, _dir: u8) -> bool { false }
+    /// Like `finish`, for decoders that also attach results to that message.
+    fn finish_with(&mut self, dir: u8, _cx: &mut FrameCx) -> bool { self.finish(dir) }
 }
 
 pub mod an {
@@ -307,19 +310,25 @@ impl Stream {
             // Data cut short by the snap length leaves a hole we can only step over.
             let end = seq.wrapping_add(x.f.wire_len.saturating_sub(skip as u32));
             self.dirs[di].rnext = Some(end);
-            if (data.len() as u32) < x.f.wire_len.saturating_sub(skip as u32) { self.drop_pend(di); }
+            if (data.len() as u32) < x.f.wire_len.saturating_sub(skip as u32) { self.flush(d, x, keys); self.drop_pend(di); }
             self.drain(d, x, keys);
         }
         if x.f.flags & 5 != 0 {
             if !self.dirs[di].ooo.is_empty() { self.resync(d, x, keys); }
-            if !self.dirs[di].pend.is_empty() && self.decoder.as_mut().is_some_and(|c| c.finish(d)) {
-                let dir = &mut self.dirs[di];
-                let segs = std::mem::take(&mut dir.pend_segs);
-                let len = dir.pend.len() as u32;
-                dir.pend.clear();
-                self.pdus.push(Pdu { pkt: x.pkt, off: 0, len, segs: Some(segs.into()), meta: None, dir: d, proto: None });
-            }
+            self.flush(d, x, keys);
         }
+    }
+    /// Emits an unfinished message whose remaining bytes will never come, if its decoder wants it.
+    fn flush(&mut self, d: u8, x: &Feed, keys: &KeyLog) {
+        let di = d as usize;
+        if self.dirs[di].pend.is_empty() { return; }
+        let mut cx = FrameCx { dir: d, pkt: x.pkt, ts: x.ts, datagram: false, keys, meta: Meta::default(), switch: None };
+        if !self.decoder.as_mut().is_some_and(|c| c.finish_with(d, &mut cx)) { return; }
+        let dir = &mut self.dirs[di];
+        let segs = std::mem::take(&mut dir.pend_segs);
+        let len = dir.pend.len() as u32;
+        dir.pend.clear(); dir.need = 0;
+        self.pdus.push(Pdu { pkt: x.pkt, off: 0, len, segs: Some(segs.into()), meta: cx.meta.boxed(), dir: d, proto: self.proto });
     }
     fn drop_pend(&mut self, di: usize) { let d = &mut self.dirs[di]; d.pend.clear(); d.pend_segs.clear(); d.need = 0; }
     fn drain(&mut self, d: u8, x: &Feed, keys: &KeyLog) {
@@ -337,7 +346,7 @@ impl Stream {
     fn resync(&mut self, d: u8, x: &Feed, keys: &KeyLog) {
         let di = d as usize;
         while !self.dirs[di].ooo.is_empty() {
-            self.drop_pend(di);
+            self.flush(d, x, keys); self.drop_pend(di);
             let base = self.dirs[di].rnext.unwrap_or(0);
             let m = self.dirs[di].ooo.iter().map(|o| o.0).min_by_key(|s| s.wrapping_sub(base)).unwrap();
             self.dirs[di].rnext = Some(m);
