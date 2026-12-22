@@ -415,7 +415,7 @@ fn macsec<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     cx.open(); cx.flags(b, 0, 1, &[(&MACSEC_TCI_V, 0x80), (&MACSEC_TCI_ES, 0x40), (&MACSEC_TCI_SC, 0x20), (&MACSEC_TCI_SCB, 0x10), (&MACSEC_TCI_E, 0x8), (&MACSEC_TCI_C, 0x4)])?; cx.close(); cx.flags(b, 0, 1, &[(&MACSEC_AN, 0x3)])?; let sl = b.u8(1)? as usize; seq(cx, b, 1, &[(&MACSEC_SL, 1), (&MACSEC_PN, 4)])?; if sc { seq(cx, b, 6, &[(&MACSEC_SCI_SYSTEM_IDENTIFIER, 6), (&MACSEC_SCI_PORT_IDENTIFIER, 2)])?; }
     let r = b.at(h); let icv = r.len().checked_sub(16).ok_or(Short)?; let dl = if sl > 0 && sl < icv { sl } else { icv };
     if plain { seq(cx, r, 0, &[(&MACSEC_ETYPE, 2)])?; } seq(cx, r, dl, &[(&MACSEC_ICV, 16)])?;
-    if plain { cx.info.clear(); let e = r.be16(0)?; if !cx.dispatch(Eth, e as u32, r.sub(2, dl - 2)) { cx.protocol = prefixed("0x", &format!("{e:04x}")); info!(cx, "MACsec frame"); } } else { cx.data(r.sub(0, dl)); }
+    if plain { cx.info.clear(); let e = r.be16(0)?; if !cx.dispatch(Eth, e as u32, r.sub(2, dl.saturating_sub(2))) { cx.protocol = prefixed("0x", &format!("{e:04x}")); info!(cx, "MACsec frame"); } } else { cx.data(r.sub(0, dl)); }
     if cx.wants_info() { cx.info.push_str(" [UNVERIFIED]"); }
     Ok(())
 }

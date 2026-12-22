@@ -220,7 +220,7 @@ fn of<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     match v {
         1 => { cx.layer(&OPENFLOW_V1, b, l); cx.protocol = "OpenFlow"; cx.flags(b, 0, 1, &[(&OPENFLOW_VERSION, 0x7f)])?; seq(cx, b, 1, &[(&OPENFLOW_1_0_TYPE, 1), (&OPENFLOW_LENGTH, 2), (&OPENFLOW_XID, 4)])?; one(cx, b, t) }
         4 => { cx.layer(&OPENFLOW_V4, b, l); cx.protocol = "OpenFlow"; four(cx, b, t, 0) }
-        _ => { let n = cx.layer(&OPENFLOW, b, l); label!(cx, n, "OpenFlow 1.{}", v - 1); Ok(()) }
+        _ => { let n = cx.layer(&OPENFLOW, b, l); label!(cx, n, "OpenFlow 1.{}", v.saturating_sub(1)); Ok(()) }
     }
 }
 fn one<'a>(cx: &mut Cx<'a>, b: Buf<'a>, t: u8) -> R {
