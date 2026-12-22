@@ -246,7 +246,7 @@ impl<'a> Cx<'a> {
     pub fn layer(&mut self, p: &'static Field, b: Buf<'a>, len: usize) -> N {
         if !p.short.is_empty() { self.protocol = p.short; }
         if self.mode == Mode::Index { return NOP; }
-        self.layer_no = 1 + self.layers.iter().filter(|x| std::ptr::eq(**x, p)).count() as u8;
+        self.layer_no = (self.layers.iter().filter(|x| std::ptr::eq(**x, p)).count() as u8).wrapping_add(1);
         self.layers.push(p);
         self.depth = 0;
         let n = self.add(p, b, 0, len, Value::None);

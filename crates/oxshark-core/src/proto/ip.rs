@@ -195,7 +195,7 @@ fn ip4<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
     if hl < 20 { return Err(Short); }
     // Zero total length means the sender offloaded segmentation.
     let end = if tl < hl { b.len() } else { tl };
-    let p = b.sub(hl, end - hl);
+    let p = b.sub(hl, end.saturating_sub(hl));
     if off > 0 || mf {
         let id = u16::from_be_bytes([h[4], h[5]]) as u32;
         return fragment(cx, p, FragRec { src: Addr::V4(s), dst: Addr::V4(d), id, proto: h[9], off, more: mf, frame_off: p.base, len: p.len() as u32 }, proto, b.src, &IP_FRAG_IN);

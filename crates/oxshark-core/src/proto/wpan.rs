@@ -125,7 +125,6 @@ fields! {
     WPAN_HEADER_IE_TIME_CORRECTION_TIME_SYNC_INFO = hex("wpan.header_ie.time_correction.time_sync_info", "Time Sync Info", 4);
     WPAN_MIC = bytes("wpan.mic", "MIC");
     WPAN_PAYLOAD_IE_TLV = hex("wpan.payload_ie_tlv", "IE Header", 4);
-    WPAN_SUPERFRAME_SPEC_X = hex("wpan.superframe_spec", "Superframe Specification", 4);
     WPAN_GTS_ADDRESS = hex("wpan.gts.address", "Address", 4);
     WPAN_PENDING16 = hex("wpan.pending16", "Address", 4);
     WPAN_CMD = hex("wpan.cmd", "Command Identifier", 2).vals(&[(1, "Association Request"), (2, "Association Response"), (3, "Disassociation Notification"), (4, "Data Request"), (5, "PAN ID Conflict"), (6, "Orphan Notification"), (7, "Beacon Request"), (8, "Coordinator Realignment"), (9, "GTS Request"), (10, "TRLE Management Request")]);
@@ -240,7 +239,6 @@ fields! {
     ZBEE_NWK_CMD_ROUTE_ORIG_EXT = string("zbee_nwk.cmd.route.orig_ext", "Extended Originator");
     ZBEE_NWK_CMD_ROUTE_RESP_EXT = string("zbee_nwk.cmd.route.resp_ext", "Extended Responder");
     ZBEE_NWK_CMD_EPID = string("zbee_nwk.cmd.epid", "Extended PAN ID");
-    ZBEE_APS_FCF_X = hex("zbee_aps.fcf", "Frame Control Field", 2);
     ZBEE_APS_ZDP_CLUSTER = hex("zbee_aps.zdp_cluster", "Cluster", 4);
     ZBEE_APS_CLUSTER = hex("zbee_aps.cluster", "Cluster", 4);
     ZBEE_APS_CMD_DST = string("zbee_aps.cmd.dst", "Extended Destination");
@@ -288,7 +286,7 @@ fn wpan<'a>(cx: &mut Cx<'a>, b: Buf<'a>, fl: usize) -> R {
     if enc { foot(cx)?; if o < b.len() { let p = cx.protocol; cx.data(b.at(o)); cx.protocol = p; } return Ok(()); }
     if pie { cx.add(&WPAN_PAYLOAD_IE, b, o, b.len() - o, Value::None); cx.open(); while o + 2 <= b.len() { let h = b.le16(o)?; let (l, id) = ((h & 0x7ff) as usize, h >> 11 & 15); b.bytes(o + 2, l)?; let g: &'static Field = match id { 1 => &WPAN_MLME, 15 => &WPAN_PAYLOAD_IE_TERMINATION, 2 => &WPAN_PAYLOAD_IE_VENDOR, _ => &WPAN_PAYLOAD_IE_UNKNOWN }; cx.add(g, b, o, 2 + l, Value::None); cx.open(); seq_le(cx, b, o, &[(&WPAN_PAYLOAD_IE_TLV, 2)])?; cx.open(); cx.flags_le(b, o, 2, &[(&WPAN_PAYLOAD_IE_TYPE, 0x8000), (&WPAN_PAYLOAD_IE_ID, 0x7800), (&WPAN_PAYLOAD_IE_LENGTH, 0x7ff)])?; cx.close(); if id == 1 { mlme(cx, b.sub(o + 2, l))?; } cx.close(); o += 2 + l; if id == 15 { break; } } cx.close(); }
     match t {
-        0 if v < 2 => { let g; seq_le(cx, b, o, &[(&WPAN_SUPERFRAME_SPEC_X, 2)])?; cx.open(); cx.flags_le(b, o, 2, &[(&WPAN_BEACON_ORDER, 0xf), (&WPAN_SUPERFRAME_ORDER, 0xf0), (&WPAN_CAP, 0xf00), (&WPAN_BATTERY_EXT, 0x1000), (&WPAN_BCN_COORD, 0x4000), (&WPAN_ASSOC_PERMIT, 0x8000)])?; cx.close(); o += 2; g = b.u8(o)?; let k = (g & 7) as usize; text!(cx, b, o, 1 + if k > 0 { 1 + 3 * k } else { 0 }, "GTS"); cx.open(); cx.flags(b, o, 1, &[(&WPAN_GTS_COUNT, 7), (&WPAN_GTS_PERMIT, 0x80)])?; o += 1; if k > 0 { let dir = b.u8(o)?; o += 1; for i in 0..k { cx.add(&WPAN_GTS_DIRECTION, b, o - 1 - i * 3, 1, Value::B(dir >> i & 1 != 0)); seq_le(cx, b, o, &[(&WPAN_GTS_ADDRESS, 2)])?; o += 3; } } cx.close();
+        0 if v < 2 => { let g; b.le16(o)?; text!(cx, b, o, 2, "Superframe Specification"); cx.open(); cx.flags_le(b, o, 2, &[(&WPAN_BEACON_ORDER, 0xf), (&WPAN_SUPERFRAME_ORDER, 0xf0), (&WPAN_CAP, 0xf00), (&WPAN_BATTERY_EXT, 0x1000), (&WPAN_BCN_COORD, 0x4000), (&WPAN_ASSOC_PERMIT, 0x8000)])?; cx.close(); o += 2; g = b.u8(o)?; let k = (g & 7) as usize; text!(cx, b, o, 1 + if k > 0 { 1 + 3 * k } else { 0 }, "GTS"); cx.open(); cx.flags(b, o, 1, &[(&WPAN_GTS_COUNT, 7), (&WPAN_GTS_PERMIT, 0x80)])?; o += 1; if k > 0 { let dir = b.u8(o)?; o += 1; for i in 0..k { cx.add(&WPAN_GTS_DIRECTION, b, o - 1 - i * 3, 1, Value::B(dir >> i & 1 != 0)); seq_le(cx, b, o, &[(&WPAN_GTS_ADDRESS, 2)])?; o += 3; } } cx.close();
             let p = b.u8(o)?; let (sh, lo) = ((p & 7) as usize, (p >> 4 & 7) as usize); text!(cx, b, o, 1 + sh * 2 + lo * 8, "Pending Addresses: {sh} Short and {lo} Long"); cx.open(); o += 1; for _ in 0..sh { seq_le(cx, b, o, &[(&WPAN_PENDING16, 2)])?; o += 2; } for _ in 0..lo { colon(cx, &WPAN_PENDING64, b, o, 8, true)?; o += 8; } cx.close(); }
         3 => { let c = b.u8(o)?; seq(cx, b, o, &[(&WPAN_CMD, 1)])?; if let Some(x) = WPAN_CMD.lookup(c as u64) { info!(cx, "{x}"); } o += 1; match c { 1 => { cx.flags(b, o, 1, &[(&WPAN_CINFO_ALT_COORD, 0x1), (&WPAN_CINFO_DEVICE_TYPE, 0x2), (&WPAN_CINFO_POWER_SRC, 0x4), (&WPAN_CINFO_IDLE_RX, 0x8), (&WPAN_CINFO_SEC_CAPABLE, 0x40), (&WPAN_CINFO_ALLOC_ADDR, 0x80)])?; o += 1; } 2 => { seq_le(cx, b, o, &[(&WPAN_ASOC_ADDR, 2), (&WPAN_ASSOC_STATUS, 1)])?; o += 3; } 3 => { seq(cx, b, o, &[(&WPAN_DISASSOC_REASON, 1)])?; o += 1; } 8 => { seq_le(cx, b, o, &[(&WPAN_REALIGN_PAN, 2), (&WPAN_REALIGN_CADDR, 2), (&WPAN_REALIGN_CHANNEL, 1), (&WPAN_REALIGN_ADDR, 2)])?; o += 7; if o < b.len() { seq(cx, b, o, &[(&WPAN_REALIGN_CHANNEL_PAGE, 1)])?; o += 1; } } 9 => { cx.flags(b, o, 1, &[(&WPAN_GTSREQ_LENGTH, 0xf), (&WPAN_GTSREQ_DIRECTION, 0x10), (&WPAN_GTSREQ_TYPE, 0x20)])?; o += 1; } _ => {} } }
         _ => {}
@@ -338,7 +336,7 @@ fn ncmd<'a>(cx: &mut Cx<'a>, b: Buf<'a>, _d: u16, s: u16) -> R {
     cx.close(); Ok(())
 }
 fn aps<'a>(cx: &mut Cx<'a>, b: Buf<'a>) -> R {
-    let f = b.u8(0)?; let (t, dv) = (f & 3, f >> 2 & 3); let nm = name(&ZBEE_APS_TYPE, t as u64); let ly = cx.layer(&ZBEE_APS, b, b.len()); info!(cx, "APS: {nm}"); cx.be(&ZBEE_APS_FCF_X, b, 0, 1)?; let n = last(cx); label!(cx, n, "Frame Control Field: {nm} (0x{f:02x})"); cx.open(); cx.flags(b, 0, 1, &[(&ZBEE_APS_TYPE, 0x3), (&ZBEE_APS_DELIVERY, 0xc)])?; if t == 2 { cx.flags(b, 0, 1, &[(&ZBEE_APS_ACK_FORMAT, 0x10)])?; } cx.flags(b, 0, 1, &[(&ZBEE_APS_SECURITY, 0x20), (&ZBEE_APS_ACK_REQ, 0x40), (&ZBEE_APS_EXT_HEADER, 0x80)])?; cx.close(); let mut o = 1;
+    let f = b.u8(0)?; let (t, dv) = (f & 3, f >> 2 & 3); let nm = name(&ZBEE_APS_TYPE, t as u64); let ly = cx.layer(&ZBEE_APS, b, b.len()); info!(cx, "APS: {nm}"); text!(cx, b, 0, 1, "Frame Control Field: {nm} (0x{f:02x})"); cx.open(); cx.flags(b, 0, 1, &[(&ZBEE_APS_TYPE, 0x3), (&ZBEE_APS_DELIVERY, 0xc)])?; if t == 2 { cx.flags(b, 0, 1, &[(&ZBEE_APS_ACK_FORMAT, 0x10)])?; } cx.flags(b, 0, 1, &[(&ZBEE_APS_SECURITY, 0x20), (&ZBEE_APS_ACK_REQ, 0x40), (&ZBEE_APS_EXT_HEADER, 0x80)])?; cx.close(); let mut o = 1;
     let mut s = format!("ZigBee Application Support Layer {nm}"); let (mut zdp, mut hasc) = (false, false);
     if t == 0 || t == 2 && f & 16 == 0 {
         if dv == 3 { info_add!(cx, ", Group: 0x{:04x}", b.le16(o)?); s += &format!(", Group: 0x{:04x}", b.le16(o)?); seq_le(cx, b, o, &[(&ZBEE_APS_GROUP, 2)])?; o += 2; } else { let d = b.u8(o)?; info_add!(cx, ", Dst Endpt: {d}"); s += &format!(", Dst Endpt: {d}"); seq(cx, b, o, &[(&ZBEE_APS_DST, 1)])?; o += 1; }
