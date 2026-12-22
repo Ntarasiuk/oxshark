@@ -48,13 +48,19 @@ pub fn run(s: &Session, ids: &[u32], z: &str, o: &mut impl Write) -> Result<bool
             }
         }
         ("follow", proto) => {
-            let show = match p.get(2).copied().unwrap_or("ascii") { "ascii" | "utf-8" => follow::Show::Ascii, "hex" => follow::Show::Hex, "raw" => follow::Show::Raw, "yaml" => follow::Show::Yaml, x => bail!("unknown follow mode {x}") };
+            let show = match p.get(2).copied().unwrap_or("ascii") { "ascii" => follow::Show::Ascii, "utf-8" => follow::Show::Utf8, "hex" => follow::Show::Hex, "raw" => follow::Show::Raw, "yaml" => follow::Show::Yaml, x => bail!("unknown follow mode {x}") };
             let kind = match proto { "udp" => Kind::Udp, "tcp" | "tls" | "http" => Kind::Tcp, _ => return Ok(false) };
             let n: u32 = match p.get(3).and_then(|n| n.parse().ok()) { Some(n) => n, None => return Ok(false) };
             let st = follow::stream(t, kind, n).with_context(|| format!("no {proto} stream {n}"))?;
             let v = match proto { "tls" => follow::decrypted(t, st), "http" => follow::http(t, st), _ => follow::raw(t, st) };
-            writeln!(o, "\n===================================================================\nFollow: {proto},{}\nFilter: {proto}.stream eq {n}\nNode 0: {}:{}\nNode 1: {}:{}", p.get(2).unwrap_or(&"ascii"), st.a.0, st.a.1, st.b.0, st.b.1)?;
-            writeln!(o, "{}\n===================================================================", follow::render(&v, show))?;
+            if show == follow::Show::Yaml {
+                writeln!(o, "peers:")?; for (i, e) in [st.a, st.b].iter().enumerate() { writeln!(o, "  - peer: {i}\n    host: {}\n    port: {}", e.0, e.1)?; }
+                write!(o, "{}", follow::render(&v, show))?; return Ok(true);
+            }
+            let node = |a: Addr| if matches!(a, Addr::V6(_)) { format!("[{a}]") } else { a.to_string() };
+            writeln!(o, "\n===================================================================\nFollow: {proto},{}\nFilter: {}.stream eq {n}\nNode 0: {}:{}\nNode 1: {}:{}", p.get(2).unwrap_or(&"ascii"), if kind == Kind::Udp { "udp" } else { "tcp" }, node(st.a.0), st.a.1, node(st.b.0), st.b.1)?;
+            if matches!(show, follow::Show::Ascii | follow::Show::Utf8) { for x in &v { writeln!(o, "{}{}\n{}", if x.dir == 1 { "\t" } else { "" }, x.data.len(), follow::render(std::slice::from_ref(x), show))?; } } else { write!(o, "{}", follow::render(&v, show))?; }
+            writeln!(o, "===================================================================")?;
         }
         ("expert", _) => { let k = narrow(1).or_else(|_| narrow(2))?;
             for e in experts(t, &k) { writeln!(o, "{:<8} {:<12} {:<12} {:>8}  {}", e.sev.name(), e.group, e.proto, e.pkts.len(), e.msg)?; } }

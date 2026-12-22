@@ -78,20 +78,32 @@ pub fn http(t: &Tables, s: &Stream) -> Vec<Piece> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Show { Ascii, Hex, CArray, Raw, Yaml }
+pub enum Show { Ascii, Utf8, Hex, CArray, Raw, Yaml }
 pub fn render(p: &[Piece], show: Show) -> String {
     let mut s = String::new(); let mut off = [0usize; 2]; let mut n = [0usize; 2];
     if show == Show::Yaml { s += "packets:\n"; }
     for x in p {
         let k = x.dir as usize & 1;
         match show {
-            Show::Ascii => { let t = String::from_utf8_lossy(&x.data); s.extend(t.chars().map(|c| if c.is_control() && !matches!(c, '\n' | '\r' | '\t') || c == '\u{fffd}' { '.' } else { c })); }
-            Show::Raw => { s += &crate::field::hexstr(&x.data); s.push('\n'); }
-            Show::Hex => for (i, l) in crate::view::hexdump(&x.data).lines().enumerate() { s += &format!("{}{:08x}{}\n", if k == 1 { "    " } else { "" }, off[k] + i * 16, &l[4..]); },
+            Show::Ascii => s.extend(x.data.iter().map(|b| if (32..127).contains(b) || matches!(b, b'\n' | b'\r') { *b as char } else { '.' })),
+            Show::Utf8 => { let t = String::from_utf8_lossy(&x.data); s.extend(t.chars().map(|c| if c.is_control() && !matches!(c, '\n' | '\r' | '\t') || c == '\u{fffd}' { '.' } else { c })); }
+            Show::Raw => { if k == 1 { s.push('\t'); } s += &crate::field::hexstr(&x.data); s.push('\n'); }
+            Show::Hex => for (i, c) in x.data.chunks(16).enumerate() {
+                let hex = |c: &[u8]| c.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "); let asc = |c: &[u8]| c.iter().map(|b| if (32..127).contains(b) { *b as char } else { '.' }).collect::<String>();
+                let (l, r) = c.split_at(c.len().min(8));
+                let l = format!("{}{:08X}  {:<23}  {:<23}  {}{}{}\n", if k == 1 { "\t" } else { "" }, off[k] + i * 16, hex(l), hex(r), asc(l), if r.is_empty() { "" } else { " " }, asc(r));
+                s += l.trim_end(); s.push('\n');
+            },
             Show::CArray => { s += &format!("char peer{k}_{}[] = {{ /* Packet {} */\n", n[k], x.pkt + 1); for c in x.data.chunks(8) { s += &c.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", "); s += ",\n"; } s += "};\n"; }
-            Show::Yaml => s += &format!("  - packet: {}\n    peer: {k}\n    timestamp: {:.9}\n    data: \"{}\"\n", x.pkt + 1, x.ts as f64 / 1e9, crate::field::hexstr(&x.data)),
+            Show::Yaml => { s += &format!("  - packet: {}\n    peer: {k}\n    timestamp: {}.{:09}\n    data: !!binary |\n", x.pkt + 1, x.ts.div_euclid(1_000_000_000), x.ts.rem_euclid(1_000_000_000)); for c in x.data.chunks(57) { s += "      "; s += &base64(c); s.push('\n'); } }
         }
         off[k] += x.data.len(); n[k] += 1;
     }
     s
+}
+fn base64(d: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::new();
+    for c in d.chunks(3) { let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; for i in 0..4 { o.push(if i <= c.len() { T[(v >> (18 - 6 * i) & 63) as usize] as char } else { '=' }); } }
+    o
 }
