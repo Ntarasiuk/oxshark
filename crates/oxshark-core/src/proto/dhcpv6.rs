@@ -72,7 +72,6 @@ fields! {
     VC_E = uint("dhcpv6.vendorclass.enterprise", "Enterprise ID").vals_fn(enterprise);
     VC_D = string("dhcpv6.vendorclass.data", "vendor-class-data");
     VO_E = uint("dhcpv6.vendoropts.enterprise", "Enterprise ID").vals_fn(enterprise);
-    VO_O = none("dhcpv6.vendoropts.enterprise.option", "option");
     VO_C = uint("dhcpv6.vendoropts.enterprise.option_code", "Option code");
     VO_L = uint("dhcpv6.vendoropts.enterprise.option_length", "Option length");
     VO_D = bytes("dhcpv6.vendoropts.enterprise.option_data", "Option data");
@@ -91,7 +90,7 @@ fields! {
     BC_D = string("dhcpv6.bcmcs_server_fqdn", "BCMCS server FQDN");
     BC_A = ipv6("dhcpv6.bcmcs_server_a", "BCMCS server address");
     RID_E = uint("dhcpv6.remoteid.enterprise", "Enterprise ID").vals_fn(enterprise);
-    RID_D = bytes("dhcpv6.remoteid", "Remote-ID");
+    RID_D = bytes("dhcpv6.remoteid_enterprise_id", "Remote-ID");
     SUBID = string("dhcpv6.subscriber_id", "Subscriber-ID");
     FQ_F = hex("dhcpv6.client_fqdn_flags", "Flags", 2);
     FC_N = boolean("dhcpv6.clientfqdn.client.n", "N bit").flag("Server SHOULD NOT perform PTR RR updates", "Server SHOULD perform PTR RR updates");
@@ -218,7 +217,7 @@ fn body<'a>(cx: &mut Cx<'a>, s: Buf<'a>, t: u64, msg: u64, depth: u8) -> R {
         13 => { cx.be(&ST_C, s, 0, 2)?; if l > 2 { cx.str(&ST_M, s, 2, l - 2)?; } }
         15 => { let mut i = 0; while i < l { let n = s.be16(i)? as usize; text!(cx, s, i, 2 + n, "User Class suboption"); cx.open(); cx.be(&UC_L, s, i, 2)?; cx.bytes(&UC_D, s, i + 2, n)?; cx.close(); i += 2 + n; } }
         16 => { cx.be(&VC_E, s, 0, 4)?; let mut i = 4; while i < l { let n = s.be16(i)? as usize; cx.str(&VC_D, s, i + 2, n)?; i += 2 + n; } }
-        17 => { cx.be(&VO_E, s, 0, 4)?; let mut i = 4; while i < l { let n = s.be16(i + 2)? as usize; cx.add(&VO_O, s, i, 4 + n, Value::None); cx.open(); cx.be(&VO_C, s, i, 2)?; cx.be(&VO_L, s, i + 2, 2)?; cx.bytes(&VO_D, s, i + 4, n)?; cx.close(); i += 4 + n; } }
+        17 => { cx.be(&VO_E, s, 0, 4)?; let mut i = 4; while i < l { let n = s.be16(i + 2)? as usize; text!(cx, s, i, 4 + n, "option"); cx.open(); cx.be(&VO_C, s, i, 2)?; cx.be(&VO_L, s, i + 2, 2)?; cx.bytes(&VO_D, s, i + 4, n)?; cx.close(); i += 4 + n; } }
         18 => if l > 0 { cx.bytes(&IFID, s, 0, l)?; },
         19 => { cx.be(&RECO, s, 0, 1)?; }
         21 => names(cx, &SIP_D, s)?, 24 => names(cx, &SEARCH, s)?, 29 => names(cx, &NISD, s)?, 30 => names(cx, &NISPD, s)?, 33 => names(cx, &BC_D, s)?, 64 => names(cx, &AFTR, s)?,

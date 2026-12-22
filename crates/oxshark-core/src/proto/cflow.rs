@@ -42,7 +42,6 @@ fields! {
     S_TM = bytes("cflow.scope_template", "ScopeTemplate");
     PAD = bytes("cflow.padding", "Padding");
     UNKF = bytes("cflow.unknown_field_type", "Unknown Field Type");
-    PEN = bytes("cflow.pie.unknown", "Enterprise Private entry");
     DELTA = duration("cflow.timedelta", "Duration");
     FIN = boolean("cflow.tcpflags.fin", "FIN").flag("Used", "Not used");
     SYN = boolean("cflow.tcpflags.syn", "SYN").flag("Used", "Not used");
@@ -633,7 +632,7 @@ fn record<'a>(cx: &mut Cx<'a>, s: Buf<'a>, mut o: usize, f: &[F]) -> R<usize> {
             continue;
         }
         if x.pen != 0 && x.pen != REVERSE {
-            let n = cx.add(&PEN, b, 0, l, Value::Y(b.d)); if n != NOP { let h: Vec<String> = b.d.iter().map(|x| format!("{x:02x}")).collect(); label!(cx, n, "Enterprise Private entry: ({}) Type {}: Value (hex bytes): {}", super::dhcp::enterprise(x.pen as u64).unwrap_or("(Unknown)"), x.t, h.join(" ")); }
+            let n = cx.add(&TEXT, b, 0, l, Value::None); if n != NOP { let h: Vec<String> = b.d.iter().map(|x| format!("{x:02x}")).collect(); label!(cx, n, "Enterprise Private entry: ({}) Type {}: Value (hex bytes): {}", super::dhcp::enterprise(x.pen as u64).unwrap_or("(Unknown)"), x.t, h.join(" ")); }
             continue;
         }
         if let (150..=157, 0) | (21 | 22, 0) = (x.t, x.pen) {
