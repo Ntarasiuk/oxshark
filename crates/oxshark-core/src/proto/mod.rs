@@ -4,5 +4,8 @@ pub mod frame;
 pub mod link;
 pub mod ip;
 pub mod transport;
+pub mod appkit;
+pub mod dns;
 
-pub static MODULES: &[&Module] = &[&frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE];
+pub static MODULES: &[&Module] = &[&frame::MODULE, &link::MODULE, &ip::MODULE, &transport::MODULE,
+    &dns::MODULE];

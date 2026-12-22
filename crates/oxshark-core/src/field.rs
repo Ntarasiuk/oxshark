@@ -130,6 +130,7 @@ impl<'a> Value<'a> {
             Value::I(v) => Cow::Owned(v.to_string()),
             Value::F(v) => Cow::Owned(v.to_string()),
             Value::B(b) => Cow::Borrowed(if b { "True" } else { "False" }),
+            Value::Y([]) => Cow::Borrowed("<MISSING>"),
             Value::Y(b) => Cow::Owned(hexstr(b)),
             Value::Ip4(a) => Cow::Owned(std::net::Ipv4Addr::from(a).to_string()),
             Value::Ip6(a) => Cow::Owned(std::net::Ipv6Addr::from(a).to_string()),
