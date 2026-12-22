@@ -50,6 +50,8 @@ impl std::fmt::Debug for Dissector { fn fmt(&self, f: &mut std::fmt::Formatter) 
 
 pub struct FrameCx<'t> {
     pub dir: u8, pub pkt: u32, pub ts: i64, pub datagram: bool,
+    /// Source and destination port of this packet.
+    pub ports: (u16, u16),
     pub keys: &'t KeyLog,
     pub meta: Meta,
     /// Set to hand all following messages in both directions to another protocol.
@@ -183,7 +185,7 @@ impl Stream {
             Kind::Udp => if !x.data.is_empty() {
                 self.choose(x);
                 if self.decoder.is_some() {
-                    let mut cx = FrameCx { dir: d, pkt: x.pkt, ts: x.ts, datagram: true, keys, meta: Meta::default(), switch: None };
+                    let mut cx = FrameCx { dir: d, pkt: x.pkt, ts: x.ts, datagram: true, ports: (x.f.sport, x.f.dport), keys, meta: Meta::default(), switch: None };
                     self.decoder.as_mut().unwrap().frame(x.data, &mut cx);
                     let m = cx.meta;
                     if !(m.kv.is_empty() && m.headers.is_empty() && m.inner.is_empty()) {
@@ -390,7 +392,7 @@ impl Stream {
         while o < data.len() {
             let rest = &data[o..];
             let Some(p) = self.proto else { return data.len() };
-            let mut cx = FrameCx { dir: d, pkt: x.pkt, ts: x.ts, datagram: false, keys, meta: Meta::default(), switch: None };
+            let mut cx = FrameCx { dir: d, pkt: x.pkt, ts: x.ts, datagram: false, ports: (x.f.sport, x.f.dport), keys, meta: Meta::default(), switch: None };
             let r = match (&mut self.decoder, p.frame) {
                 (Some(c), _) => c.frame(rest, &mut cx),
                 (None, Some(f)) => f(rest),

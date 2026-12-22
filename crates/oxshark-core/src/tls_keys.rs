@@ -21,7 +21,7 @@ impl KeyLog {
             let mut p = l.split_whitespace();
             let (Some(label), Some(cr), Some(sec)) = (p.next(), p.next(), p.next()) else { continue };
             let Some(label) = LABELS.iter().find(|x| **x == label) else { continue };
-            let (Some(cr), Some(sec)) = (unhex(cr), unhex(sec)) else { continue };
+            let (Some(cr), Some(sec)) = (unhex(cr), unhex(sec.trim_end_matches('\\'))) else { continue };
             if let Ok(cr) = <[u8; 32]>::try_from(cr) { self.secrets.insert((cr, label), sec.into()); }
         }
     }

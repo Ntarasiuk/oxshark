@@ -32,4 +32,8 @@ sha1 = "0.10"
 hmac = "0.12"
 hkdf = "0.12"
 cbc = "0.1"
+ccm = "0.5"
+chacha20 = "0.9"
+md-5 = "0.10"
+brotli-decompressor = "5"
 pcap = { version = "2", optional = true }
