@@ -30,6 +30,8 @@ Download a build from [Releases](https://github.com/Ntarasiuk/oxshark/releases),
 cargo install --git https://github.com/Ntarasiuk/oxshark oxshark oxshark-gui
 ```
 
+The macOS app is not notarized, so macOS blocks a downloaded copy: allow it under System Settings → Privacy & Security, or run `xattr -dr com.apple.quarantine Oxshark.app`.
+
 Linux needs `libpcap-dev`, and `libgtk-3-dev` for file dialogs. Windows needs [Npcap](https://npcap.com) to run and its SDK to build. macOS needs nothing else.
 
 Live capture needs access to the network device:
