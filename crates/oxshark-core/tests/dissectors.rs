@@ -91,3 +91,16 @@ fn beacon_ssid() {
 fn can_frame() {
     check(227, &hex("00000123 02 000000 abcd"), "CAN", "ID: 291 (0x123), Length: 2", &[("can.id", "291"), ("can.len", "2")]);
 }
+
+#[test]
+fn outline_protocols_are_partial() {
+    let part = |f: &[u8]| session(1, f).t.with(0, oxshark_core::Mode::Columns, |cx| cx.partial());
+    assert!(part(&tcp(44818, &hex("65000400000000000000000000000000000000000000000001000000"))), "EtherNet/IP");
+    assert!(part(&udp(40001, b"unknown payload")), "undecoded data");
+    assert!(part(&udp(53, &hex("12340100000100000000000003777777"))), "malformed");
+    assert!(!part(&tcp(502, &hex("000100000006010300000002"))), "Modbus is complete");
+}
+#[test]
+fn outline_names_exist() {
+    for n in oxshark_core::dissect::OUTLINE { assert!(oxshark_core::dissect::REG.by_name.contains_key(n) || oxshark_core::dissect::REG.fields.contains_key(n), "{n}"); }
+}

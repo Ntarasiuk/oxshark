@@ -18,13 +18,13 @@ pub struct Item {
     pub desc: String,
 }
 #[derive(Clone, Debug, Default)]
-pub struct PacketView { pub items: Vec<Item>, pub sources: Vec<(String, Vec<u8>)>, pub engine: &'static str, /** Native dissection stopped at an unknown payload. */ pub partial: bool }
+pub struct PacketView { pub items: Vec<Item>, pub sources: Vec<(String, Vec<u8>)>, pub engine: &'static str, /** Wireshark may decode more of it. */ pub partial: bool }
 
 impl PacketView {
     pub fn native(t: &Tables, i: u32) -> PacketView {
         t.with(i, Mode::Full, |cx| PacketView {
             engine: "oxshark",
-            partial: cx.layers.last().is_some_and(|l| l.name == "data"),
+            partial: cx.partial(),
             sources: cx.sources.iter().map(|(n, d)| (n.to_string(), d.to_vec())).collect(),
             items: cx.nodes.iter().filter(|n| n.flags & HIDDEN == 0).map(|n| Item {
                 label: n.label().into_owned(), depth: n.depth, src: n.src as usize, off: n.off as usize, len: n.len as usize,

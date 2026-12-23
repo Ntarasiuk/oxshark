@@ -173,6 +173,9 @@ pub struct ExpertItem { pub sev: Sev, pub group: &'static str, pub proto: &'stat
 pub type N = usize;
 pub const NOP: N = usize::MAX;
 
+/// Protocols whose inner messages are not all decoded here. Remove a name once its dissector is complete.
+pub const OUTLINE: &[&str] = &["dcerpc", "smb", "smb2", "nfs", "nvme", "nvme-tcp", "rdp", "t125", "telnet", "usb", "usbms", "l2tp", "dccp", "s7comm", "opcua", "kip", "cemi", "amqp", "bacnet", "bacapp", "enip", "cip", "cipio", "cipcm", "bthci_cmd", "bthci_evt", "btatt"];
+
 pub struct Cx<'a> {
     pub arena: &'a Bump,
     pub t: &'a Tables,
@@ -400,8 +403,11 @@ impl<'a> Cx<'a> {
         }
         self.depth = d; self.layer_no = l;
     }
-    /// Whether some payload was left undecoded, so that Wireshark may know more.
-    pub fn partial(&self) -> bool { matches!(self.protocol, "" | "DCERPC" | "SCTP" | "Exported PDU") || self.layers.iter().any(|l| l.name == "data") }
+    /// Whether Wireshark may know more: payload was left undecoded, decoding failed, or a protocol
+    /// is present whose dissector covers only its outer message (see [`OUTLINE`]).
+    pub fn partial(&self) -> bool {
+        matches!(self.protocol, "" | "SCTP" | "Exported PDU") || self.layers.iter().any(|l| l.name == "data" || OUTLINE.contains(&l.name)) || self.info.contains("[Malformed Packet]") // Nodes are not kept in every mode.
+    }
     /// Bytes a node covers.
     pub fn bytes_of(&self, n: &Node<'a>) -> &'a [u8] { self.sources.get(n.src as usize).and_then(|s| s.1.get(n.off as usize..n.off as usize + n.len as usize)).unwrap_or(&[]) }
     pub fn data(&mut self, b: Buf<'a>) {

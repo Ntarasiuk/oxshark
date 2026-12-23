@@ -121,6 +121,8 @@ Over the 2,750 captures in Wireshark's own test suite that `tshark` could finish
 | `--engine native` | 40.3% | 33.5% |
 | `--engine both` | 95.4% | 90.3% |
 
+These figures predate a change that makes `both` pass more packets to Wireshark, those of protocols oxshark decodes only in outline. They have not been measured again since.
+
 That suite has a capture for nearly every protocol Wireshark knows, so it is far harder than everyday traffic. About 60 of its files, in formats that are not packet captures, showed nothing in either mode when this was measured. `--engine wireshark` runs `tshark` itself.
 
 Some malformed captures make Wireshark's tools loop and allocate without end. oxshark gives them a deadline and a memory ceiling, a quarter of the machine's memory and at most 8 GB. `OXSHARK_HELPER_SECS` and `OXSHARK_HELPER_MB` change these. The two check scripts run the tools the same way.
